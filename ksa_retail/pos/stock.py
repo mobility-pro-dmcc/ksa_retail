@@ -57,6 +57,7 @@ def get_stock(item_codes, warehouse: str) -> dict:
 		where so.docstatus = 1 and so.status not in ('Closed', 'Completed')
 			and soi.warehouse = %(warehouse)s and soi.item_code in %(items)s
 			and ifnull(soi.delivered_by_supplier, 0) = 0 and soi.delivered_qty < soi.qty
+			{_awaiting_supplier_excluded()}
 		group by soi.item_code{order_group}""",
 		{"warehouse": warehouse, "items": item_codes},
 		as_list=True,
@@ -93,11 +94,27 @@ def is_stock_item(item_code: str) -> bool:
 	return bool(frappe.get_cached_value("Item", item_code, "is_stock_item"))
 
 
+def _awaiting_supplier_excluded() -> str:
+	"""Lines bought from a supplier hold stock only once their Purchase Invoice is submitted
+	(before that the goods are not here, and must not block selling what is on hand)."""
+	if not frappe.get_meta("Sales Order Item").has_field("ksa_supplier"):
+		return ""
+	return """and not (ifnull(soi.ksa_supplier, '') != '' and not exists (
+				select 1 from `tabPurchase Invoice` pinv
+				where pinv.ksa_sales_order = soi.parent and pinv.docstatus = 1))"""
+
+
+def is_from_supplier(row) -> bool:
+	"""Order line bought from a supplier (POS "Order from supplier"): its stock comes in
+	with the order's Purchase Invoice, so it is not checked against what is on hand."""
+	return bool(row.get("ksa_supplier"))
+
+
 def validate_order_availability(order, warehouse: str) -> None:
 	"""A new Sales Order must not ask for more than is available per dimension."""
 	requested: dict = {}
 	for row in order.items:
-		if row.get("delivered_by_supplier") or not is_stock_item(row.item_code):
+		if row.get("delivered_by_supplier") or is_from_supplier(row) or not is_stock_item(row.item_code):
 			continue
 		bucket_key = (row.item_code, dimensions.key_of(row))
 		requested[bucket_key] = requested.get(bucket_key, 0) + flt(row.qty) * flt(row.conversion_factor or 1)

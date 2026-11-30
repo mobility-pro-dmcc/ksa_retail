@@ -9,9 +9,10 @@ After the action the customer's unused credit is linked to open invoices (best e
 import frappe
 from frappe import _
 
-from ksa_retail.pos import customers, fulfilment, invoicing, order_editing, payments, pricing, returns
+from ksa_retail.pos import customers, fulfilment, invoicing, margins, order_editing, payments, pricing, returns
 from ksa_retail.pos.inputs import Discount, DropShip, PaymentLine, SaleLine
 from ksa_retail.pos.order_summary import order_detail
+from ksa_retail.purchasing import purchase_for_order
 
 
 def create_sale(
@@ -28,14 +29,26 @@ def create_sale(
 	if existing:  # retried after the cache expired: never create the sale twice
 		return result(customer, existing, [])
 
+	from_supplier = any(line.drop_ship for line in lines)
+	if from_supplier and deliver and not (drop_ship and drop_ship.bill_no) and fulfilment.bill_no_required():
+		frappe.throw(
+			_("Enter the supplier's invoice number to deliver now: the goods enter stock with it."),
+			title=_("Missing Value"),
+		)
 	order = pricing.build_sales_order(customer, lines, discount, drop_ship)
+	margins.validate_order(order)
+	customers.require_full_payment(customer, order, sum(p.amount for p in payments_in))
 	order.ksa_pos_ref = client_ref
 	order.insert()
 	order.submit()
 	created = [("Sales Order", order.name)]
 	fulfilment.lock_order(order.name)
+	if from_supplier:
+		created += purchase_for_order(
+			order, drop_ship.bill_no if drop_ship else None, drop_ship.rates if drop_ship else {}
+		)
 	if deliver:
-		created += fulfilment.deliver_order(order.name, None, drop_ship.bill_no if drop_ship else None)
+		created += fulfilment.deliver_order(order.name)
 	if payments_in:
 		created += payments.receive(customer, order.name, payments_in, client_ref)
 	return result(customer, order.name, created)

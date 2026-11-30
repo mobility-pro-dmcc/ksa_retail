@@ -21,6 +21,7 @@ const label = computed(() => dimensionLabel(props.line.dims, session.dimensionFi
 				<bdi class="data">{{ line.item_code }}</bdi>
 				<bdi v-if="label" class="tag data">{{ label }}</bdi>
 				<span v-if="line.drop_ship" class="badge badge--supplier">{{ t("supplierDelivery") }}</span>
+				<span v-else-if="line.from_supplier" class="badge badge--supplier" :title="line.supplier ?? ''">{{ t("fromSupplier") }}</span>
 			</span>
 		</div>
 		<span class="cart-line__amount"><MoneyAmount :value="line.amount" :currency="false" /></span>

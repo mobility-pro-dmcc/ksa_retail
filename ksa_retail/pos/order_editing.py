@@ -11,7 +11,7 @@ import frappe
 from frappe import _
 from frappe.utils import cstr, flt, nowdate
 
-from ksa_retail.pos import catalog, dimensions, order_summary, stock
+from ksa_retail.pos import catalog, dimensions, margins, order_summary, stock
 from ksa_retail.pos.context import get_context, require_warehouse
 from ksa_retail.pos.fulfilment import deliver_order
 from ksa_retail.pos.inputs import SaleLine
@@ -33,7 +33,8 @@ def update_order(order_name: str, lines: list[SaleLine]) -> list[tuple]:
 
 	previous = {row.name: row for row in order.items}
 	previous_key = {row.name: (row.item_code, dimensions.key_of(row)) for row in order.items}
-	_keep_identity_only_if_unchanged(lines, previous_key)
+	_keep_identity_only_if_unchanged(lines, previous_key, previous)
+	_set_suppliers(order, lines)
 
 	kept = {line.so_detail: line for line in lines if line.so_detail}
 	touches_delivery = any(
@@ -51,7 +52,8 @@ def update_order(order_name: str, lines: list[SaleLine]) -> list[tuple]:
 	update_child_qty_rate(
 		"Sales Order", json.dumps(_update_rows(order, lines, previous), default=str), order_name
 	)
-	_set_dimensions_on_new_rows(order_name, previous, lines)
+	_set_new_row_fields(order_name, previous, lines)
+	margins.validate_order(frappe.get_doc("Sales Order", order_name))
 
 	if touches_delivery and delivered_before:
 		created += _deliver_again(order_name, delivered_before)
@@ -60,14 +62,36 @@ def update_order(order_name: str, lines: list[SaleLine]) -> list[tuple]:
 	return created
 
 
-def _keep_identity_only_if_unchanged(lines: list[SaleLine], previous_key: dict) -> None:
-	"""A line keeps its order row only if item and dimension values are unchanged."""
+def _keep_identity_only_if_unchanged(lines: list[SaleLine], previous_key: dict, previous: dict) -> None:
+	"""A line keeps its order row only if item, dimension values and who delivers it
+	(our warehouse or the supplier) are unchanged."""
 	for line in lines:
-		if line.so_detail and previous_key.get(line.so_detail) != (
-			line.item_code,
-			dimensions.key_from_values(line.dims),
+		if not line.so_detail:
+			continue
+		row = previous.get(line.so_detail)
+		if (
+			row is None
+			or previous_key[line.so_detail] != (line.item_code, dimensions.key_from_values(line.dims))
+			or _from_supplier(row) != line.drop_ship
 		):
 			line.so_detail = None
+		elif line.drop_ship:
+			line.supplier = row.supplier or row.get("ksa_supplier")
+
+
+def _from_supplier(row) -> bool:
+	"""Supplier lines: legacy drop-ship, or bought with a Purchase Invoice (ksa_supplier)."""
+	return bool(row.delivered_by_supplier or row.get("ksa_supplier"))
+
+
+def _set_suppliers(order, lines: list[SaleLine]) -> None:
+	"""Supplier lines are bought when the sale is created; an edit cannot add new ones."""
+	for line in lines:
+		if line.drop_ship and not line.so_detail:
+			frappe.throw(
+				_("{0} from a supplier can only be added to a new sale.").format(frappe.bold(line.item_code)),
+				title=_("Cannot Edit"),
+			)
 
 
 def _delivered_by_key(order, previous_key: dict) -> dict:
@@ -97,18 +121,23 @@ def _validate_new_quantities(order, lines: list[SaleLine], previous_key: dict) -
 	warehouse = require_warehouse()
 	still_delivered, own_pending = {}, {}
 	for row in order.items:
+		if _from_supplier(row):  # stock that comes from the supplier, not what is on hand
+			continue
 		key = previous_key[row.name]
 		still_delivered[key] = still_delivered.get(key, 0) + flt(row.delivered_qty)
-		if not row.delivered_by_supplier:
-			own_pending[key] = own_pending.get(key, 0) + (flt(row.qty) - flt(row.delivered_qty)) * flt(
-				row.conversion_factor or 1
-			)
+		own_pending[key] = own_pending.get(key, 0) + (flt(row.qty) - flt(row.delivered_qty)) * flt(
+			row.conversion_factor or 1
+		)
 	wanted = {}
 	for line in lines:
+		if line.drop_ship:
+			continue
 		key = (line.item_code, dimensions.key_from_values(line.dims))
 		wanted[key] = wanted.get(key, 0) + line.qty
 
 	codes = {code for code, _key in wanted}
+	if not codes:
+		return
 	stock.lock_bins(codes, warehouse)
 	availability = stock.get_stock(codes, warehouse)
 	for (code, dimension_key), qty in wanted.items():
@@ -161,18 +190,19 @@ def _update_rows(order, lines: list[SaleLine], previous: dict) -> list[dict]:
 	return rows
 
 
-def _set_dimensions_on_new_rows(order_name: str, previous: dict, lines: list[SaleLine]) -> None:
-	"""Update Items does not carry custom fields: set dimension values on the new rows."""
+def _set_new_row_fields(order_name: str, previous: dict, lines: list[SaleLine]) -> None:
+	"""Update Items only takes item, qty and rate: set dimension values on the new rows."""
 	order = frappe.get_doc("Sales Order", order_name)
 	new_rows = [row for row in order.items if row.name not in previous]
 	new_lines = [line for line in lines if not line.so_detail]
 	for row, line in zip(new_rows, new_lines, strict=False):
-		for dimension in dimensions.order_line_dimensions():
-			value = line.dims.get(dimension.source)
-			if value:
-				frappe.db.set_value(
-					"Sales Order Item", row.name, dimension.source, value, update_modified=False
-				)
+		values = {
+			dimension.source: line.dims[dimension.source]
+			for dimension in dimensions.order_line_dimensions()
+			if line.dims.get(dimension.source)
+		}
+		if values:
+			frappe.db.set_value("Sales Order Item", row.name, values, update_modified=False)
 
 
 def _deliver_again(order_name: str, delivered_before: dict) -> list[tuple]:
@@ -180,6 +210,8 @@ def _deliver_again(order_name: str, delivered_before: dict) -> list[tuple]:
 	order = frappe.get_doc("Sales Order", order_name)
 	quantities, left = {}, dict(delivered_before)
 	for row in order.items:
+		if row.delivered_by_supplier:
+			continue
 		key = (row.item_code, dimensions.key_of(row))
 		qty = min(flt(row.qty) - flt(row.delivered_qty), left.get(key, 0))
 		if qty > 0:

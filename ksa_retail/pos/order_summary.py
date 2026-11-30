@@ -362,7 +362,9 @@ def order_detail(order) -> dict:
 				"pending_billing": line.pending_billing,
 				"returnable": line.returnable,
 				"drop_ship": cint(row.delivered_by_supplier),
-				"supplier": row.get("supplier"),
+				# bought with a Purchase Invoice and delivered from our stock
+				"from_supplier": cint(bool(row.get("ksa_supplier"))),
+				"supplier": row.get("supplier") or row.get("ksa_supplier"),
 				"dims": {d.source: row.get(d.source) for d in dims},
 			}
 		)
@@ -432,6 +434,19 @@ def _linked_documents(order) -> dict:
 		order.name,
 		as_dict=True,
 	)
+	if frappe.get_meta("Purchase Invoice").has_field("ksa_sales_order"):
+		# "Order from supplier": bought into our stock; a draft waits for the supplier's invoice no.
+		seen = {pi.name for pi in purchase_invoices}
+		purchase_invoices += [
+			pi
+			for pi in frappe.get_all(
+				"Purchase Invoice",
+				filters={"ksa_sales_order": order.name, "docstatus": ["<", 2]},
+				fields=["name", "posting_date", "status", "bill_no", "creation", "is_return", "docstatus"],
+				order_by="creation asc",
+			)
+			if pi.name not in seen
+		]
 	supplier_unbilled = any(po.status == "Delivered" and flt(po.per_billed) < 99.99 for po in purchase_orders)
 	for po in purchase_orders:
 		po.pop("per_billed", None)

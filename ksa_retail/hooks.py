@@ -25,7 +25,10 @@ website_route_rules = [{"from_route": "/ksa-pos", "to_route": "ksa_pos"}]
 
 doc_events = {
 	"Sales Invoice": {"before_validate": "ksa_retail.pos.doc_events.sales_invoice_before_validate"},
-	"Purchase Invoice": {"before_validate": "ksa_retail.pos.doc_events.purchase_invoice_before_validate"},
+	"Purchase Invoice": {
+		"before_validate": "ksa_retail.pos.doc_events.purchase_invoice_before_validate",
+		"validate": "ksa_retail.purchasing.keep_warehouse_empty",
+	},
 	# a new / changed Inventory Dimension gets its field on Sales Order lines too
 	"Inventory Dimension": {"on_update": "ksa_retail.setup.install.on_inventory_dimension_update"},
 }

@@ -50,3 +50,17 @@ export function amountDue(order: OrderDetail | null, totals: Totals | null): num
 	if (order) return order.outstanding;
 	return totals ? totals.rounded_total || totals.grand_total : 0;
 }
+
+/** Whether a quoted line sells below its minimum rate (valuation + margin). The server
+ * compares the net rate: after the transaction discount, before VAT. */
+export function isBelowMinimum(line: { rate: number; net_rate?: number; min_rate?: number } | null | undefined): boolean {
+	if (!line || !line.min_rate) return false;
+	return (line.net_rate ?? line.rate) < line.min_rate - MONEY_EPSILON;
+}
+
+/** What a cash customer (0 credit days) still has to pay before a new order can be saved. */
+export function cashShortfall(state: { cashOnly: boolean; newItems: boolean; total: number; paidNow: number; usableCredit: number }): number {
+	if (!state.cashOnly || !state.newItems) return 0;
+	const short = round2(state.total - state.paidNow - state.usableCredit);
+	return short > MONEY_EPSILON ? short : 0;
+}

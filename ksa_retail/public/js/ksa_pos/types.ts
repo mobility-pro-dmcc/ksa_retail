@@ -70,6 +70,10 @@ export interface CustomerSummary extends CustomerHit {
 	open_invoices: number;
 	/** unused money: free payments + credit notes not yet refunded or applied */
 	advance: number;
+	/** payment terms due on the invoice date: a new order must be paid in full */
+	cash_only: boolean;
+	/** credit left for a new order once open invoices are settled from it */
+	usable_credit: number;
 }
 
 export interface FormField {
@@ -79,6 +83,7 @@ export interface FormField {
 	reqd: 0 | 1;
 	options: string | null;
 	default: string | null;
+	depends_on: string | null;
 	choices?: string[];
 }
 
@@ -98,6 +103,9 @@ export interface CatalogItem {
 	is_stock_item: 0 | 1;
 	item_group: string;
 	rate: number;
+	/** valuation rate + minimum margin, per stock UOM; 0 when the item has no valuation yet */
+	min_rate: number;
+	min_margin: number;
 	specs: { label: string; value: string }[];
 	stock: StockBucket[];
 }
@@ -143,7 +151,10 @@ export interface OrderLine {
 	pending_delivery: number;
 	pending_billing: number;
 	returnable: number;
+	/** legacy: delivered by the supplier straight to the customer (drop-ship) */
 	drop_ship: 0 | 1;
+	/** bought from the supplier with a Purchase Invoice, delivered from our stock */
+	from_supplier: 0 | 1;
 	supplier: string | null;
 	dims: DimensionValues;
 }
@@ -156,7 +167,7 @@ export interface Totals {
 	total_taxes: number;
 	grand_total: number;
 	rounded_total: number;
-	lines: { item_code: string; rate: number; amount: number; price_list_rate: number }[];
+	lines: { item_code: string; rate: number; net_rate?: number; amount: number; price_list_rate: number; min_rate?: number }[];
 }
 
 export interface LinkedDocument {
@@ -201,7 +212,7 @@ export interface CreditLink {
 }
 
 export interface TransactionResult {
-	documents: { doctype: string; name: string; action: "created" | "cancelled" }[];
+	documents: { doctype: string; name: string; action: "created" | "cancelled" | "draft" }[];
 	order: OrderDetail | null;
 	customer: CustomerSummary;
 	credit_links: CreditLink[];
@@ -215,6 +226,7 @@ export interface SaleLineInput {
 	dims: DimensionValues;
 	drop_ship: boolean;
 	so_detail?: string | null;
+	supplier?: string | null;
 }
 
 export interface PaymentInput {
@@ -229,3 +241,10 @@ export interface DiscountInput {
 }
 
 export type LineQuantities = Record<string, number>;
+
+/** "Order from supplier": who sells us the goods, their invoice no. and purchase rates per item */
+export interface SupplierPurchase {
+	supplier: string;
+	bill_no: string | null;
+	rates: Record<string, number>;
+}

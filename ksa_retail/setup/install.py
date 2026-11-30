@@ -10,6 +10,10 @@ is saved. Idempotent.
    the standard mappers (same fieldname => copied by get_mapped_doc).
 2. A hidden `ksa_pos_ref` field on Sales Order and Payment Entry stores the
    client transaction id, used to block duplicate submissions.
+3. `ksa_min_margin_percent` on Selling Settings and Item: the minimum margin over
+   valuation rate the POS allows when selling.
+4. `ksa_supplier` on Sales Order Item and `ksa_sales_order` on Purchase Invoice: order
+   lines bought from a supplier and the Purchase Invoice that buys them.
 """
 
 import frappe
@@ -31,7 +35,10 @@ def setup_custom_fields():
 	fields = {
 		"Sales Order": [_pos_ref_field("customer")],
 		"Payment Entry": [_pos_ref_field("party")],
+		**MARGIN_FIELDS,
 	}
+	for doctype, extra in SUPPLIER_PURCHASE_FIELDS.items():
+		fields.setdefault(doctype, []).extend(extra)
 
 	so_item_fields = []
 	for dim in get_inventory_dimensions():
@@ -54,6 +61,65 @@ def setup_custom_fields():
 		fields["Sales Order Item"] = so_item_fields
 
 	create_custom_fields(fields, ignore_validate=True, update=True)
+
+
+# Minimum selling rate = valuation rate + margin. The Item value wins when it is above 0.
+MARGIN_FIELDS = {
+	"Selling Settings": [
+		{
+			"fieldname": "ksa_min_margin_percent",
+			"label": "POS Minimum Margin over Valuation (%)",
+			"fieldtype": "Percent",
+			"insert_after": "validate_selling_price",
+			"description": "KSA Retail POS: an order cannot sell an item below its valuation rate "
+			"plus this margin. Items can set their own margin.",
+			"module": "Ksa Retail",
+		}
+	],
+	"Item": [
+		{
+			"fieldname": "ksa_min_margin_percent",
+			"label": "Minimum Margin over Valuation (%)",
+			"fieldtype": "Percent",
+			"insert_after": "max_discount",
+			"description": "KSA Retail POS. 0 uses the margin in Selling Settings.",
+			"module": "Ksa Retail",
+		}
+	],
+}
+
+
+# "Order from supplier" in the POS: the order line is bought with a Purchase Invoice
+# (Update Stock on) into our warehouse, then delivered like any other line.
+SUPPLIER_PURCHASE_FIELDS = {
+	"Sales Order Item": [
+		{
+			"fieldname": "ksa_supplier",
+			"label": "Purchased from Supplier",
+			"fieldtype": "Link",
+			"options": "Supplier",
+			"insert_after": "warehouse",
+			"read_only": 1,
+			"no_copy": 1,
+			"print_hide": 1,
+			"module": "Ksa Retail",
+		}
+	],
+	"Purchase Invoice": [
+		{
+			"fieldname": "ksa_sales_order",
+			"label": "For Sales Order",
+			"fieldtype": "Link",
+			"options": "Sales Order",
+			"insert_after": "supplier",
+			"read_only": 1,
+			"no_copy": 1,
+			"print_hide": 1,
+			"search_index": 1,
+			"module": "Ksa Retail",
+		}
+	],
+}
 
 
 def _pos_ref_field(insert_after):

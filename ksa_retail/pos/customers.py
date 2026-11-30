@@ -9,17 +9,29 @@ from ksa_retail.pos.context import get_context
 SEARCH_LIMIT = 20
 MAX_SEARCH_LIMIT = 50
 LINK_CHOICES_LIMIT = 300
+LAYOUT_TYPES = {"Section Break", "Column Break"}
 SKIPPED_FORM_FIELD_TYPES = {
-	"Section Break", "Column Break", "Tab Break", "Table", "Table MultiSelect", "HTML", "Button",
-	"Image", "Attach", "Attach Image", "Fold", "Heading", "Signature", "Geolocation", "Text Editor",
-	"Code", "HTML Editor", "Markdown Editor", "JSON", "Read Only",
+	"Tab Break", "Table", "Table MultiSelect", "HTML", "Button", "Image", "Attach", "Attach Image",
+	"Fold", "Heading", "Signature", "Geolocation", "Text Editor", "Code", "HTML Editor",
+	"Markdown Editor", "JSON", "Read Only",
 }  # fmt: skip
-# Fields ERPNext's Customer quick entry understands: it creates the primary contact / address
-QUICK_ENTRY_FIELDS = [
-	{"fieldname": "mobile_no", "label": "Mobile No", "fieldtype": "Data", "options": "Phone"},
+COMPANY_ONLY = "eval:doc.customer_type=='Company'"
+# ERPNext's Customer quick entry (contact_address_quick_entry.js) adds these after the
+# Customer's own fields; on insert, Customer creates the primary contact and address from them.
+QUICK_ENTRY_EXTRAS = [
+	{"fieldtype": "Section Break", "label": "Primary Contact Details"},
+	{"fieldname": "first_name", "label": "First Name", "fieldtype": "Data", "depends_on": COMPANY_ONLY},
+	{"fieldname": "last_name", "label": "Last Name", "fieldtype": "Data", "depends_on": COMPANY_ONLY},
+	{"fieldtype": "Column Break"},
 	{"fieldname": "email_id", "label": "Email Id", "fieldtype": "Data", "options": "Email"},
+	{"fieldname": "mobile_no", "label": "Mobile Number", "fieldtype": "Data", "options": "Phone"},
+	{"fieldtype": "Section Break", "label": "Primary Address Details"},
 	{"fieldname": "address_line1", "label": "Address Line 1", "fieldtype": "Data"},
-	{"fieldname": "city", "label": "City/Town", "fieldtype": "Data"},
+	{"fieldname": "address_line2", "label": "Address Line 2", "fieldtype": "Data"},
+	{"fieldname": "pincode", "label": "ZIP Code", "fieldtype": "Data"},
+	{"fieldtype": "Column Break"},
+	{"fieldname": "city", "label": "City", "fieldtype": "Data"},
+	{"fieldname": "state", "label": "State/Province", "fieldtype": "Data"},
 	{"fieldname": "country", "label": "Country", "fieldtype": "Link", "options": "Country"},
 ]
 
@@ -88,6 +100,7 @@ def summary(customer: str) -> dict:
 			"Dynamic Link", {"link_doctype": "Customer", "link_name": customer, "parenttype": "Address"}
 		)
 	)
+	advance = flt(unallocated) + flt(credit_notes)
 	return {
 		"name": row.name,
 		"customer_name": row.customer_name,
@@ -99,13 +112,58 @@ def summary(customer: str) -> dict:
 		"balance": flt(get_balance_on(party_type="Customer", party=customer, company=company)),
 		"open_invoices": flt(open_invoices),
 		# money the customer can still use: free payments + credit notes not refunded / applied
-		"advance": flt(unallocated) + flt(credit_notes),
+		"advance": advance,
+		# payment terms due on the invoice date: a new order must be paid in full
+		"cash_only": is_cash_customer(customer, company),
+		# credit left for a new order once open invoices are settled from it
+		"usable_credit": max(0.0, advance - flt(open_invoices)),
 	}
 
 
+def is_cash_customer(customer: str, company: str | None = None) -> bool:
+	"""True when every term of the customer's Payment Terms Template (customer, then
+	customer group, then company, as ERPNext picks it) is due on the invoice date."""
+	from erpnext.accounts.party import get_payment_terms_template
+
+	template = get_payment_terms_template(customer, "Customer", company or get_context().company)
+	if not template:
+		return False
+	terms = frappe.get_all(
+		"Payment Terms Template Detail",
+		filters={"parent": template, "parenttype": "Payment Terms Template"},
+		fields=["due_date_based_on", "credit_days", "credit_months"],
+	)
+	return bool(terms) and all(
+		t.due_date_based_on == "Day(s) after invoice date" and not cint(t.credit_days) and not cint(t.credit_months)
+		for t in terms
+	)
+
+
+def require_full_payment(customer: str, order, paid_now: float) -> None:
+	"""A cash customer's new order must be covered by this payment plus their free credit."""
+	if not is_cash_customer(customer, order.company):
+		return
+	total = flt(order.get("rounded_total")) or flt(order.grand_total)
+	covered = flt(paid_now) + summary(customer)["usable_credit"]
+	if covered + 0.005 < total:
+		frappe.throw(
+			_(
+				"{0} pays on the invoice date (0 credit days), so the whole order must be paid now. "
+				"Order total {1}, covered {2}, still needed {3}."
+			).format(
+				frappe.bold(order.customer_name or customer),
+				frappe.format(total, "Currency"),
+				frappe.format(covered, "Currency"),
+				frappe.format(total - covered, "Currency"),
+			),
+			title=_("Full Payment Required"),
+		)
+
+
 def registration_form() -> list[dict]:
-	"""Driven by the Customer DocType: mandatory fields, fields marked In Preview / Allow in
-	Quick Entry, plus the contact & address fields ERPNext's quick entry uses."""
+	"""The fields of ERPNext's Customer quick entry, in its order: the Customer fields that
+	are mandatory or marked Allow in Quick Entry (with their section / column breaks), then
+	the primary contact and address sections. Breaks come back as layout entries."""
 	frappe.has_permission("Customer", "create", throw=True)
 	meta = frappe.get_meta("Customer")
 	selling = frappe.get_cached_doc("Selling Settings")
@@ -114,24 +172,28 @@ def registration_form() -> list[dict]:
 		"territory": selling.get("territory"),
 		"country": frappe.db.get_single_value("System Settings", "country"),
 	}
-	fields = [
-		_form_field(df, defaults)
+	own = [
+		df
 		for df in meta.fields
-		if df.fieldtype not in SKIPPED_FORM_FIELD_TYPES
-		and df.fieldname != "naming_series"
-		and not df.hidden
+		if (df.reqd or df.allow_in_quick_entry)
 		and not df.read_only
-		and (df.reqd or df.in_preview or df.allow_in_quick_entry)
+		and not df.get("is_virtual")
+		and not df.hidden
+		and df.fieldtype not in SKIPPED_FORM_FIELD_TYPES
 	]
-	present = {f["fieldname"] for f in fields}
-	fields += [
-		_form_field(frappe._dict(f), defaults) for f in QUICK_ENTRY_FIELDS if f["fieldname"] not in present
+	present = {df.fieldname for df in own}
+	extras = [
+		frappe._dict(f) for f in QUICK_ENTRY_EXTRAS if not f.get("fieldname") or f["fieldname"] not in present
 	]
-	return fields
+	return [_form_field(df, defaults) for df in [*own, *extras]]
+
+
+def form_fieldnames() -> set[str]:
+	return {f["fieldname"] for f in registration_form() if f["fieldtype"] not in LAYOUT_TYPES}
 
 
 def register(values: dict) -> dict:
-	allowed = {f["fieldname"] for f in registration_form()}
+	allowed = form_fieldnames()
 	clean = {k: v for k, v in (values or {}).items() if k in allowed and v not in (None, "")}
 	if clean.get("mobile_no"):
 		clean["mobile_no"] = cstr(clean["mobile_no"]).replace(" ", "")
@@ -143,14 +205,18 @@ def register(values: dict) -> dict:
 
 
 def _form_field(df, defaults: dict) -> dict:
+	label = df.label or ""
 	field = {
-		"fieldname": df.fieldname,
+		"fieldname": df.fieldname or "",
 		"fieldtype": df.fieldtype,
-		"label": {"en": df.label, "ar": _(df.label, lang="ar")},
+		"label": {"en": label, "ar": _(label, lang="ar") if label else ""},
 		"reqd": cint(df.reqd),
 		"options": df.options,
 		"default": defaults.get(df.fieldname) or df.default,
+		"depends_on": df.depends_on or None,
 	}
+	if df.fieldtype in LAYOUT_TYPES:
+		return field
 	if df.fieldtype == "Select":
 		field["choices"] = [o for o in cstr(df.options).split("\n") if o]
 	elif df.fieldtype == "Link" and df.options:

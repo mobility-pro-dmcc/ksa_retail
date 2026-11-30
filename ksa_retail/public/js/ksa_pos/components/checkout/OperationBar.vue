@@ -31,7 +31,8 @@ const invoices = computed(() => (order.value ? documentTimeline(order.value, "Sa
 const allDocuments = computed(() => (order.value ? documentTimeline(order.value) : []));
 const canDeliver = computed(() => session.can("Delivery Note", "submit") && (order.value ? order.value.can_deliver : newSaleReady.value));
 const canInvoice = computed(() => session.can("Sales Invoice", "submit") && Boolean(order.value?.can_invoice));
-const hasSupplierPending = computed(() => (order.value ? order.value.lines.some((l) => l.drop_ship && l.pending_delivery > 0) : true));
+/** legacy drop-ship lines only: new supplier lines are bought into stock and delivered from the warehouse */
+const hasSupplierPending = computed(() => Boolean(order.value?.lines.some((l) => l.drop_ship && l.pending_delivery > 0)));
 const hasWarehousePending = computed(() => (order.value ? order.value.lines.some((l) => !l.drop_ship && l.pending_delivery > 0) : true));
 
 function toggle(next: Menu) {
@@ -41,7 +42,7 @@ function toggle(next: Menu) {
 function deliver(bySupplier: boolean) {
 	menu.value = null;
 	if (order.value) ui.openDialog({ kind: "deliver", supplier: bySupplier });
-	else sale.deliverNewSale(bySupplier);
+	else sale.deliverNewSale();
 }
 
 function invoice() {
@@ -87,16 +88,17 @@ function printSingle(doctypeName: LinkedDoctype) {
 						<span class="menu-item__text"><span>{{ t("deliverFromWarehouse") }}</span><small>{{ t("deliverFromWarehouseHint") }}</small></span>
 					</button>
 					<button
+						v-if="hasSupplierPending"
 						type="button"
 						role="menuitem"
 						class="menu-item"
-						:disabled="!hasSupplierPending || !session.can('Purchase Order', 'submit')"
+						:disabled="!session.can('Purchase Order', 'submit')"
 						@click="deliver(true)"
 					>
 						<AppIcon name="box" />
 						<span class="menu-item__text">
 							<span>{{ t("supplierDelivers") }}</span>
-							<small>{{ order && !hasSupplierPending ? t("supplierOnlyNewSale") : t("supplierDeliversHint") }}</small>
+							<small>{{ t("supplierDeliversHint") }}</small>
 						</span>
 					</button>
 				</div>

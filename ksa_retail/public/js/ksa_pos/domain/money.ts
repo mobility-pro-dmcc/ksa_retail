@@ -14,3 +14,7 @@ export function formatAmount(value: number): string {
 export function formatQuantity(value: number): string {
 	return Number.isInteger(value) ? String(value) : String(round2(value));
 }
+
+export function formatPercent(value: number): string {
+	return `${formatQuantity(value)}%`;
+}

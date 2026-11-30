@@ -205,3 +205,106 @@
 	color: inherit;
 	opacity: 0.7;
 }
+
+/* ---------- customer quick entry: sections and columns as in ERPNext's dialog */
+.quick-entry {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-5);
+}
+
+.quick-entry__section {
+	margin: 0;
+	padding: 0;
+	border: 0;
+	min-inline-size: 0;
+}
+
+.quick-entry__section + .quick-entry__section {
+	padding-block-start: var(--space-4);
+	border-block-start: 1px solid var(--line);
+}
+
+.quick-entry__title {
+	margin-block-end: var(--space-3);
+	padding: 0;
+	color: var(--ink-muted);
+	font-size: var(--text-xs);
+	font-weight: 600;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+}
+
+.quick-entry__columns {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: var(--space-4);
+}
+
+.quick-entry__column {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-4);
+	min-inline-size: 0;
+}
+
+/* one column (the Customer's own fields): flow the fields two per row */
+.quick-entry__columns.is-single {
+	display: block;
+}
+
+.quick-entry__columns.is-single .quick-entry__column {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.quick-entry__full {
+	margin-inline-end: auto;
+	align-self: center;
+}
+
+@media (max-width: 560px) {
+	.quick-entry__columns,
+	.quick-entry__columns.is-single .quick-entry__column {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+
+/* ---------- buy from supplier: purchase rate per item */
+.purchase-rates {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-2);
+	margin: 0;
+	padding: 0;
+	border: 0;
+	min-inline-size: 0;
+}
+
+.purchase-rate {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-3);
+	font-size: var(--text-s);
+}
+
+.purchase-rate__item {
+	display: flex;
+	flex-direction: column;
+	min-inline-size: 0;
+}
+
+.purchase-rate__item .data {
+	color: var(--ink-faint);
+	font-size: var(--text-xs);
+}
+
+.purchase-rate .input {
+	inline-size: 112px;
+	text-align: end;
+}
+
+.purchase-rate .input.is-below {
+	border-color: var(--danger);
+}

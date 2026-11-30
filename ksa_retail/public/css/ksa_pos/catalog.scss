@@ -218,3 +218,22 @@
 	color: var(--paid);
 	font-size: var(--text-2xs);
 }
+
+/* ---------- price list rate beside the minimum rate (valuation + margin) */
+.price-block {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-inline-size: 0;
+}
+
+.price-block--floor {
+	align-items: flex-end;
+	color: var(--ink-muted);
+	font-size: var(--text-m);
+	text-align: end;
+}
+
+.price-block--floor.is-warning {
+	color: var(--danger);
+}

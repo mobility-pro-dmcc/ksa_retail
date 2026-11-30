@@ -3,6 +3,7 @@ import { computed } from "vue";
 import { useI18n } from "../../i18n";
 import { useSaleStore } from "../../stores/sale";
 import { useSessionStore } from "../../stores/session";
+import { formatPercent } from "../../domain/money";
 import type { CatalogItem } from "../../types";
 import AppIcon from "../common/AppIcon.vue";
 import MoneyAmount from "../common/MoneyAmount.vue";
@@ -12,12 +13,13 @@ import StockRow from "./StockRow.vue";
 const props = defineProps<{ item: CatalogItem }>();
 const sale = useSaleStore();
 const session = useSessionStore();
-const { t } = useI18n();
+const { t, m } = useI18n();
 
 const tracked = computed(() => Boolean(props.item.is_stock_item));
 /** the first spec (tyre size on this site) is the product's headline */
 const headline = computed(() => props.item.specs[0]?.value ?? null);
 const rows = computed(() => (tracked.value && props.item.stock.length ? props.item.stock.map((bucket) => bucket.dims) : [{}]));
+const belowMinimum = computed(() => props.item.rate > 0 && props.item.rate < props.item.min_rate - 0.005);
 const dimensionTitle = computed(() => session.dimensionFields.map((field) => session.dimensionLabel(field)).join(" · "));
 </script>
 
@@ -39,8 +41,14 @@ const dimensionTitle = computed(() => session.dimensionFields.map((field) => ses
 			</span>
 		</header>
 		<div class="product-card__price">
-			<MoneyAmount :value="item.rate" />
-			<small>{{ t("priceListRate") }}</small>
+			<span class="price-block">
+				<MoneyAmount :value="item.rate" />
+				<small>{{ t("priceListRate") }}</small>
+			</span>
+			<span v-if="item.min_rate > 0" class="price-block price-block--floor" :class="{ 'is-warning': belowMinimum }" :title="t('minRateHint')">
+				<MoneyAmount :value="item.min_rate" />
+				<small>{{ m.minRate(formatPercent(item.min_margin)) }}</small>
+			</span>
 		</div>
 		<div class="product-card__stock">
 			<div class="product-card__stock-head">
@@ -49,7 +57,7 @@ const dimensionTitle = computed(() => session.dimensionFields.map((field) => ses
 			</div>
 			<StockRow v-for="(dims, index) in rows" :key="index" :item="item" :dims="dims" :tracked="tracked" />
 		</div>
-		<footer v-if="session.can('Purchase Order', 'submit') && !sale.editing" class="product-card__footer">
+		<footer v-if="session.can('Purchase Invoice', 'create') && !sale.editing" class="product-card__footer">
 			<button type="button" class="link-button" @click="sale.addFromSupplier(item)"><AppIcon name="truck" :size="15" />{{ t("orderFromSupplier") }}</button>
 		</footer>
 	</article>

@@ -25,6 +25,7 @@ const canApplyCredit = computed(
 				<bdi v-if="customer.name !== customer.customer_name" class="code">{{ customer.name }}</bdi>
 				<bdi v-if="customer.mobile_no" class="data">{{ customer.mobile_no }}</bdi>
 				<span v-if="customer.territory">{{ customer.territory }}</span>
+				<span v-if="customer.cash_only" class="badge badge--warning" :title="t('cashOnlyHint')"><AppIcon name="info" :size="14" />{{ t("cashOnly") }}</span>
 				<span v-if="!customer.has_address" class="badge badge--warning"><AppIcon name="alert" :size="14" />{{ t("noAddress") }}</span>
 			</p>
 		</div>

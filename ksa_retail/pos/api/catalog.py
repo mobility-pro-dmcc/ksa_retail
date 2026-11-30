@@ -33,3 +33,18 @@ def quote_sale(customer: str | None = None, lines=None, discount=None):
 		inputs.sale_lines(lines, dimensions.source_fields()),
 		inputs.discount(discount),
 	)
+
+
+@frappe.whitelist()
+@pos_endpoint
+def purchase_rates(item_codes=None, supplier: str | None = None):
+	"""Suggested purchase rates (stock UOM) for "Order from supplier" lines."""
+	from ksa_retail.purchasing import default_purchase_rates
+
+	codes = inputs.parse_json(item_codes, expected=list, default=[])
+	if len(codes) > inputs.MAX_LINES:
+		frappe.throw(frappe._("Too many items."))
+	supplier = inputs.text(supplier, "Supplier")
+	if supplier:
+		frappe.has_permission("Supplier", "read", doc=supplier, throw=True)
+	return default_purchase_rates([str(c) for c in codes], supplier)

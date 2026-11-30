@@ -13,6 +13,7 @@ import type {
 	OrderDetail,
 	PaymentInput,
 	SaleLineInput,
+	SupplierPurchase,
 	Totals,
 	TransactionResult,
 } from "../types";
@@ -42,6 +43,8 @@ export const catalogApi = {
 	dimensionValues: (fieldname: string) => call<string[]>(`${ROOT}.catalog.get_dimension_values`, { fieldname }),
 	suppliers: (query: string, options?: CallOptions) =>
 		call<{ name: string; supplier_name: string }[]>(`${ROOT}.catalog.search_suppliers`, { query }, options),
+	purchaseRates: (itemCodes: string[], supplier: string | null, options?: CallOptions) =>
+		call<Record<string, number>>(`${ROOT}.catalog.purchase_rates`, { item_codes: itemCodes, supplier }, options),
 	quote: (customer: string | null, lines: SaleLineInput[], discount: DiscountInput | null, options?: CallOptions) =>
 		call<Totals | null>(`${ROOT}.catalog.quote_sale`, { customer, lines, discount }, options),
 };
@@ -61,7 +64,7 @@ export const salesApi = {
 		discount: DiscountInput | null;
 		payments: PaymentInput[];
 		deliver: 0 | 1;
-		drop_ship: { supplier: string; bill_no: string | null } | null;
+		drop_ship: SupplierPurchase | null;
 	}) => call<TransactionResult>(`${ROOT}.sales.create_sale`, args),
 	deliver: (args: {
 		client_ref: string;

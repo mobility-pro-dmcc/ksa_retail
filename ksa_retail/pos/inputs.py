@@ -64,6 +64,8 @@ class SaleLine:
 	dims: dict = field(default_factory=dict)
 	drop_ship: bool = False
 	so_detail: str | None = None
+	# supplier of a supplier-delivered line (kept when an order is edited)
+	supplier: str | None = None
 
 
 @dataclass
@@ -81,8 +83,12 @@ class Discount:
 
 @dataclass
 class DropShip:
+	"""Order-from-supplier details: who sells us the goods, their invoice number and the
+	purchase rate per item (stock UOM)."""
+
 	supplier: str | None
 	bill_no: str | None
+	rates: dict = field(default_factory=dict)
 
 
 def sale_lines(raw, dimension_fields: set[str]) -> list[SaleLine]:
@@ -109,6 +115,7 @@ def sale_lines(raw, dimension_fields: set[str]) -> list[SaleLine]:
 				dims=dims,
 				drop_ship=bool(row.get("drop_ship")),
 				so_detail=text(row.get("so_detail"), "Line"),
+				supplier=text(row.get("supplier"), "Supplier") if row.get("drop_ship") else None,
 			)
 		)
 	return lines
@@ -162,8 +169,16 @@ def drop_ship(raw) -> DropShip | None:
 	data = parse_json(raw, expected=dict, default=None)
 	if not data:
 		return None
+	raw_rates = data.get("rates") or {}
+	if not isinstance(raw_rates, dict):
+		frappe.throw(_("Invalid request data."))
+	rates = {
+		cstr(code): number(rate, _("Purchase rate for {0}").format(code)) for code, rate in raw_rates.items()
+	}
 	return DropShip(
-		supplier=text(data.get("supplier"), "Supplier"), bill_no=text(data.get("bill_no"), "Bill No")
+		supplier=text(data.get("supplier"), "Supplier"),
+		bill_no=text(data.get("bill_no"), "Bill No"),
+		rates=rates,
 	)
 
 

@@ -4,7 +4,7 @@ import frappe
 from frappe import _
 from frappe.utils import cint, cstr, flt, getdate
 
-from ksa_retail.pos import dimensions, stock
+from ksa_retail.pos import dimensions, margins, stock
 from ksa_retail.pos.context import get_context
 
 PAGE_SIZE = 24
@@ -93,11 +93,15 @@ def search_items(
 	codes = [i.item_code for i in items]
 	prices = selling_prices(codes, context.price_list)
 	availability = stock.get_stock(codes, context.warehouse)
+	minimums = margins.minimum_rates(codes, context.warehouse)
 	dimension_fields = [d.source for d in dimensions.get_dimensions()]
 	labels = {f: _(meta.get_label(f)) for f in specs}
 
 	for item in items:
 		item.rate = flt(prices.get(item.item_code))
+		# valuation rate + minimum margin, per stock UOM (0: no valuation yet)
+		item.min_rate = minimums[item.item_code]["min_rate"]
+		item.min_margin = minimums[item.item_code]["margin"]
 		item.specs = [{"label": labels[f], "value": item.pop(f)} for f in specs if item.get(f)]
 		item.stock = [
 			{"dims": dict(zip(dimension_fields, bucket_key, strict=False)), **bucket}

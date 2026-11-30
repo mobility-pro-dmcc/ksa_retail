@@ -9,13 +9,13 @@ import { computed, ref } from "vue";
 import { catalogApi, salesApi } from "../api/endpoints";
 import { createLatest, debounce } from "../composables/latest";
 import { addStockQuantity, clampQuantity, toSaleLines, type CartLine } from "../domain/cart";
-import { amountDue, orderMoney, quoteMoney, submitIntent, type MoneyView } from "../domain/checkout";
+import { amountDue, cashShortfall, isBelowMinimum, orderMoney, quoteMoney, submitIntent, type MoneyView } from "../domain/checkout";
 import { formatAmount, formatQuantity } from "../domain/money";
 import { fillAmount, hasPayment, missingReference, nextMode, paymentTotal, toPaymentInputs, type PaymentRow } from "../domain/payments";
 import { remainingQuantity } from "../domain/stock";
 import { uid } from "../domain/text";
 import { messages } from "../i18n/messages";
-import type { CatalogItem, DimensionValues, DiscountInput, LineQuantities, OrderDetail, PaymentInput, Totals, TransactionResult } from "../types";
+import type { CatalogItem, DimensionValues, DiscountInput, LineQuantities, OrderDetail, PaymentInput, SupplierPurchase, Totals, TransactionResult } from "../types";
 import { useCatalogStore } from "./catalog";
 import { useCustomerStore } from "./customer";
 import { useOrdersStore } from "./orders";
@@ -57,6 +57,21 @@ export const useSaleStore = defineStore("sale", () => {
 		return quote.value ? quoteMoney(quote.value, paidNow.value, editingOrder.value) : null;
 	});
 	const hasSupplierLines = computed(() => lines.value.some((line) => line.drop_ship));
+	/** lines the server will refuse: net rate below valuation + margin */
+	const belowMinimum = computed(() => (quote.value ? quote.value.lines.filter((line) => isBelowMinimum(line)).map((line) => line.item_code) : []));
+	/** a cash customer's new order must be paid in full (this payment + their free credit) */
+	const cashShort = computed(() => {
+		const customer = useCustomerStore().selected;
+		const newItems = intent.value === "items" || intent.value === "both";
+		if (!customer || !quote.value) return 0;
+		return cashShortfall({
+			cashOnly: Boolean(customer.cash_only),
+			newItems,
+			total: quote.value.rounded_total || quote.value.grand_total,
+			paidNow: paidNow.value,
+			usableCredit: customer.usable_credit ?? 0,
+		});
+	});
 
 	// ------------------------------------------------------------------ payments
 	function resetPayments(): void {
@@ -212,8 +227,9 @@ export const useSaleStore = defineStore("sale", () => {
 			qty: line.qty,
 			rate: line.rate,
 			price: line.rate,
-			drop_ship: Boolean(line.drop_ship),
+			drop_ship: Boolean(line.drop_ship || line.from_supplier),
 			so_detail: line.so_detail,
+			supplier: line.supplier,
 		}));
 		useUiStore().tab = "products";
 		void useCatalogStore().prefetch();
@@ -272,7 +288,9 @@ export const useSaleStore = defineStore("sale", () => {
 		void orders.load();
 		if (useCatalogStore().items) void useCatalogStore().search();
 
-		const details = result.documents.map((doc) => (doc.action === "cancelled" ? `${doc.name} · ${text.value.cancelled}` : doc.name));
+		const details = result.documents.map((doc) =>
+			doc.action === "cancelled" ? `${doc.name} · ${text.value.cancelled}` : doc.action === "draft" ? `${doc.name} · ${text.value.draftToFinish}` : doc.name,
+		);
 		const linked = result.credit_links.reduce((total, link) => total + link.amount, 0);
 		if (linked > 0.005) details.push(text.value.creditLinked(formatAmount(linked)));
 		ui.notify(text.value.done, "success", details);
@@ -291,6 +309,7 @@ export const useSaleStore = defineStore("sale", () => {
 			useUiStore().openDialog({ kind: "supplier", deliver: false });
 			return;
 		}
+		if ((intent.value === "items" || intent.value === "both" || intent.value === "save") && blockedByRules()) return;
 		if (intent.value === "save") {
 			const order = editing.value;
 			if (!order) return;
@@ -307,7 +326,21 @@ export const useSaleStore = defineStore("sale", () => {
 		await createSale(false, null);
 	}
 
-	async function createSale(deliver: boolean, dropShip: { supplier: string; bill_no: string | null } | null): Promise<boolean> {
+	/** Stops early with the reason the server would give (it checks both again). */
+	function blockedByRules(): boolean {
+		if (belowMinimum.value.length) {
+			useUiStore().notify(text.value.belowMinimumTitle, "error", belowMinimum.value);
+			return true;
+		}
+		if (cashShort.value > 0) {
+			useUiStore().notify(text.value.cashOnlyShort(formatAmount(cashShort.value)), "error");
+			return true;
+		}
+		return false;
+	}
+
+	async function createSale(deliver: boolean, dropShip: SupplierPurchase | null): Promise<boolean> {
+		if (blockedByRules()) return false;
 		const customer = customerName();
 		const paid = paymentInputs();
 		if (!customer || !paid) return false;
@@ -324,9 +357,9 @@ export const useSaleStore = defineStore("sale", () => {
 		);
 	}
 
-	/** Deliver on a new sale: supplier lines (or the supplier option) go through the dialog. */
-	function deliverNewSale(bySupplier: boolean): void {
-		if (bySupplier || hasSupplierLines.value) {
+	/** Deliver on a new sale: supplier lines are bought first (supplier dialog). */
+	function deliverNewSale(): void {
+		if (hasSupplierLines.value) {
 			useUiStore().openDialog({ kind: "supplier", deliver: true });
 			return;
 		}
@@ -376,6 +409,8 @@ export const useSaleStore = defineStore("sale", () => {
 		intent,
 		money,
 		hasSupplierLines,
+		belowMinimum,
+		cashShort,
 		resetPayments,
 		addPaymentRow,
 		updatePayment,

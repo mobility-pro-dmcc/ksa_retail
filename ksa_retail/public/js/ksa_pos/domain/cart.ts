@@ -15,6 +15,8 @@ export interface CartLine {
 	drop_ship: boolean;
 	/** set when the line already exists on the order being edited */
 	so_detail: string | null;
+	/** supplier of a supplier-delivered line already on the order */
+	supplier?: string | null;
 }
 
 /** Quantity of an item / dimension already taken by stock lines of the cart. */
@@ -64,5 +66,6 @@ export function toSaleLines(lines: readonly CartLine[]): SaleLineInput[] {
 		dims: line.dims,
 		drop_ship: line.drop_ship,
 		so_detail: line.so_detail,
+		supplier: line.drop_ship ? line.supplier ?? null : null,
 	}));
 }

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addStockQuantity, clampQuantity, quantityInCart, type CartLine } from "../../public/js/ksa_pos/domain/cart";
-import { amountDue, orderMoney, quoteMoney, submitIntent } from "../../public/js/ksa_pos/domain/checkout";
+import { addStockQuantity, clampQuantity, quantityInCart, toSaleLines, type CartLine } from "../../public/js/ksa_pos/domain/cart";
+import { amountDue, cashShortfall, isBelowMinimum, orderMoney, quoteMoney, submitIntent } from "../../public/js/ksa_pos/domain/checkout";
+import { formLayout, isShown } from "../../public/js/ksa_pos/domain/forms";
 import { dimensionKey, dimensionLabel } from "../../public/js/ksa_pos/domain/dimensions";
 import { documentTimeline } from "../../public/js/ksa_pos/domain/documents";
 import { formatAmount, round2 } from "../../public/js/ksa_pos/domain/money";
@@ -193,4 +194,59 @@ test("formatting and monograms", () => {
 	assert.equal(formatAmount(1697.4), "1,697.40");
 	assert.equal(initials("مؤسسة الحربي لقطع الغيار"), "حل");
 	assert.equal(initials("Faisal Al-Otaibi"), "FA");
+});
+
+test("customer quick entry layout and depends_on", () => {
+	const field = (fieldname: string, fieldtype = "Data", label = fieldname) => ({
+		fieldname,
+		fieldtype,
+		label: { en: label, ar: label },
+		reqd: 0 as const,
+		options: null,
+		default: null,
+		depends_on: null,
+	});
+	const sections = formLayout([
+		field("customer_name"),
+		field("customer_type", "Select"),
+		field("", "Section Break", "Primary Contact Details"),
+		field("first_name"),
+		field("", "Column Break", ""),
+		field("mobile_no"),
+		field("", "Section Break", "Empty"),
+	]);
+	assert.equal(sections.length, 2);
+	assert.equal(sections[0].label, null);
+	assert.deepEqual(sections[0].columns.map((c) => c.map((f) => f.fieldname)), [["customer_name", "customer_type"]]);
+	assert.equal(sections[1].label?.en, "Primary Contact Details");
+	assert.deepEqual(sections[1].columns.map((c) => c.map((f) => f.fieldname)), [["first_name"], ["mobile_no"]]);
+
+	const company = "eval:doc.customer_type=='Company' || doc.supplier_type=='Company'";
+	assert.equal(isShown(company, { customer_type: "Company" }), true);
+	assert.equal(isShown(company, { customer_type: "Individual" }), false);
+	assert.equal(isShown("eval:doc.a && !doc.b", { a: 1, b: "" }), true);
+	assert.equal(isShown("eval:doc.a != 'x'", { a: "x" }), false);
+	assert.equal(isShown("is_frozen", { is_frozen: 0 }), false);
+	assert.equal(isShown("eval:frappe.user.has_role('X')", {}), true);
+	assert.equal(isShown(null, {}), true);
+});
+
+test("minimum rate and cash customers", () => {
+	assert.equal(isBelowMinimum({ rate: 300, min_rate: 330 }), true);
+	assert.equal(isBelowMinimum({ rate: 400, net_rate: 320, min_rate: 330 }), true);
+	assert.equal(isBelowMinimum({ rate: 330, min_rate: 330 }), false);
+	assert.equal(isBelowMinimum({ rate: 10, min_rate: 0 }), false);
+	assert.equal(isBelowMinimum(null), false);
+
+	const cash = { cashOnly: true, newItems: true, total: 1000, paidNow: 600, usableCredit: 100 };
+	assert.equal(cashShortfall(cash), 300);
+	assert.equal(cashShortfall({ ...cash, paidNow: 900 }), 0);
+	assert.equal(cashShortfall({ ...cash, cashOnly: false }), 0);
+	assert.equal(cashShortfall({ ...cash, newItems: false }), 0);
+});
+
+test("supplier lines keep their supplier when an order is edited", () => {
+	const lines = toSaleLines([line({ drop_ship: true, supplier: "SUP-1", so_detail: "r1" }), line({ supplier: "ignored" })]);
+	assert.equal(lines[0].supplier, "SUP-1");
+	assert.equal(lines[1].supplier, null);
 });

@@ -4,6 +4,7 @@ Run with `ksa_retail.pos.tests.runner.run` (everything is rolled back). The scen
 share one customer and build on each other, so the test methods are ordered.
 """
 
+import json
 import typing
 import unittest
 import uuid
@@ -11,7 +12,7 @@ import uuid
 import frappe
 from frappe.utils import flt, nowdate
 
-from ksa_retail.pos import context, dimensions, fulfilment, idempotency, payments, stock
+from ksa_retail.pos import context, dimensions, fulfilment, idempotency, inputs, margins, payments, pricing, stock
 from ksa_retail.pos.api import catalog, customers, orders, session
 from ksa_retail.pos.api import sales as sales_api
 
@@ -189,24 +190,8 @@ class TestPosScenarios(unittest.TestCase):
 		)
 		receipt.insert()
 		receipt.submit()
-		terms = (
-			frappe.db.exists("Payment Terms Template", f"{PREFIX} Cash")
-			or frappe.get_doc(
-				{
-					"doctype": "Payment Terms Template",
-					"template_name": f"{PREFIX} Cash",
-					"terms": [
-						{
-							"invoice_portion": 100,
-							"credit_days": 0,
-							"due_date_based_on": "Day(s) after invoice date",
-						}
-					],
-				}
-			)
-			.insert()
-			.name
-		)
+		terms = cls.terms_template("Net 30", 30)
+		cls.cash_terms = cls.terms_template("Cash", 0)
 		cls.supplier = (
 			frappe.get_doc(
 				{
@@ -235,6 +220,27 @@ class TestPosScenarios(unittest.TestCase):
 		)
 		cls.customer = created["name"]
 		cls.state["registered"] = created
+
+	@staticmethod
+	def terms_template(name, credit_days):
+		return (
+			frappe.db.exists("Payment Terms Template", f"{PREFIX} {name}")
+			or frappe.get_doc(
+				{
+					"doctype": "Payment Terms Template",
+					"template_name": f"{PREFIX} {name}",
+					"terms": [
+						{
+							"invoice_portion": 100,
+							"credit_days": credit_days,
+							"due_date_based_on": "Day(s) after invoice date",
+						}
+					],
+				}
+			)
+			.insert()
+			.name
+		)
 
 	def setUp(self):
 		frappe.set_user("Administrator")
@@ -534,13 +540,78 @@ class TestPosScenarios(unittest.TestCase):
 		)
 		self.assertFails(lambda: self.sale([{"item_code": "T-MIC", "qty": 1}]), "production year")
 
-	# ------------------------------------------------------------------ 6. supplier delivers directly
-	def test_60_supplier_direct_delivery(self):
-		result = self.sale(
-			[{"item_code": "T-DROP", "qty": 4, "dims": {"production_year": "2025"}, "drop_ship": 1}],
-			deliver=1,
-			drop_ship={"supplier": self.supplier, "bill_no": "SUP-100"},
+	# ------------------------------------------------------------------ 6. order from supplier
+	def test_60_buy_from_supplier(self):
+		"""Supplier lines are bought with a Purchase Invoice (Update Stock) into our warehouse
+		and delivered from stock with the rest of the order."""
+		line = {"item_code": "T-MIC", "qty": 40, "dims": {"production_year": "2025"}, "drop_ship": 1}
+		self.assertFails(lambda: self.sale([line]), "supplier")
+		self.assertFails(
+			lambda: self.sale([line], drop_ship={"supplier": self.supplier, "bill_no": "SUP-1", "rates": {}}),
+			"purchase rate",
 		)
+		self.assertFails(
+			lambda: self.sale([line], deliver=1, drop_ship={"supplier": self.supplier, "rates": {"T-MIC": 270}}),
+			"invoice number",
+		)
+
+		result = self.sale(
+			[line, {"item_code": "T-VAL", "qty": 1, "dims": {"production_year": "2025"}}],
+			deliver=1,
+			drop_ship={"supplier": self.supplier, "bill_no": "SUP-100", "rates": {"T-MIC": 270}},
+		)
+		self.assertEqual(doctypes(result), ["Sales Order", "Purchase Invoice", "Delivery Note"])
+		self.assertEqual(result["order"]["status"]["delivery"], "done")
+		purchase = frappe.get_doc("Purchase Invoice", first(result, "Purchase Invoice"))
+		self.assertEqual(
+			(purchase.docstatus, purchase.update_stock, purchase.bill_no, purchase.ksa_sales_order),
+			(1, 1, "SUP-100", result["order"]["name"]),
+		)
+		self.assertEqual(len(purchase.items), 1)
+		row = purchase.items[0]
+		self.assertEqual((row.item_code, row.qty, row.rate), ("T-MIC", 40, 270))
+		self.assertEqual((row.warehouse, row.production_year), (self.warehouse, "2025"))
+		self.assertTrue(frappe.db.exists("Stock Ledger Entry", {"voucher_no": purchase.name, "is_cancelled": 0}))
+		mic = line_of(result["order"], "T-MIC")
+		self.assertEqual((mic["from_supplier"], mic["drop_ship"], mic["supplier"]), (1, 0, self.supplier))
+		self.assertEqual(result["order"]["documents"]["Purchase Invoice"][0]["name"], purchase.name)
+
+		# no supplier invoice number yet: a draft that holds no stock until it is submitted
+		before = stock.get_stock(["T-MIC"], self.warehouse)["T-MIC"][self.bucket_key("2024")]["available"]
+		later = self.sale(
+			[{"item_code": "T-MIC", "qty": 50, "dims": {"production_year": "2024"}, "drop_ship": 1}],
+			drop_ship={"supplier": self.supplier, "rates": {"T-MIC": 255}},
+		)
+		self.assertEqual([d["action"] for d in later["documents"]], ["created", "draft"])
+		draft = frappe.get_doc("Purchase Invoice", first(later, "Purchase Invoice"))
+		self.assertEqual((draft.docstatus, draft.update_stock, draft.ksa_sales_order), (0, 1, later["order"]["name"]))
+		after = stock.get_stock(["T-MIC"], self.warehouse)["T-MIC"][self.bucket_key("2024")]["available"]
+		self.assertAlmostEqual(before, after, msg="a draft purchase does not hold back stock on hand")
+		self.assertFails(
+			lambda: sales.deliver_order(client_ref=ref(), sales_order=later["order"]["name"]), draft.name
+		)
+		draft.bill_no = "SUP-101"
+		draft.submit()
+		delivered = sales.deliver_order(client_ref=ref(), sales_order=later["order"]["name"])
+		self.assertEqual(delivered["order"]["status"]["delivery"], "done")
+
+	def legacy_drop_ship_order(self, qty) -> str:
+		"""Orders made before purchasing replaced drop-shipping still have drop-ship lines."""
+		order = pricing.build_sales_order(
+			self.customer, [inputs.SaleLine(item_code="T-DROP", qty=qty, dims={"production_year": "2025"})]
+		)
+		order.items[0].delivered_by_supplier = 1
+		order.items[0].supplier = self.supplier
+		order.insert()
+		order.submit()
+		frappe.db.commit()
+		return order.name
+
+	def test_61_legacy_drop_ship_orders(self):
+		result = sales.deliver_order(
+			client_ref=ref(), sales_order=self.legacy_drop_ship_order(4), bill_no="SUP-100"
+		)
+		result["documents"].insert(0, {"doctype": "Sales Order", "name": result["order"]["name"]})
 		self.assertEqual(doctypes(result), ["Sales Order", "Purchase Order", "Purchase Invoice"])
 		self.assertEqual(result["order"]["status"]["delivery"], "done")
 		purchase_order = first(result, "Purchase Order")
@@ -581,12 +652,8 @@ class TestPosScenarios(unittest.TestCase):
 			"done",
 		)
 
-		later = self.sale(
-			[{"item_code": "T-DROP", "qty": 1, "dims": {"production_year": "2025"}, "drop_ship": 1}],
-			deliver=1,
-			drop_ship={"supplier": self.supplier},
-		)
-		self.assertEqual(doctypes(later), ["Sales Order", "Purchase Order"])
+		later = sales.deliver_order(client_ref=ref(), sales_order=self.legacy_drop_ship_order(1))
+		self.assertEqual(doctypes(later), ["Purchase Order"])
 		self.assertTrue(later["order"]["supplier_unbilled"])
 
 	# ------------------------------------------------------------------ 7. returns
@@ -671,6 +738,9 @@ class TestPosScenarios(unittest.TestCase):
 		order_name, advance = result["order"]["name"], first(result, "Payment Entry")
 		frappe.message_log = []
 		desk_invoice = make_sales_invoice(order_name)
+		# stock leaves with the Delivery Note, as with POS invoices (Desk's own batch picking
+		# ignores Production Year)
+		desk_invoice.update_stock = 0
 		desk_invoice.allocate_advances_automatically = 0
 		desk_invoice.insert()
 		self.assertEqual([a.reference_name for a in desk_invoice.advances], [advance])
@@ -957,3 +1027,200 @@ class TestPosScenarios(unittest.TestCase):
 			get_balance_on(party_type="Customer", party=self.customer, company=self.company),
 			delta=0.01,
 		)
+
+	# ------------------------------------------------------------------ 9x. rules added 2026-11-25
+	def test_91_cash_customer_pays_whole_order(self):
+		cash_customer = customers.register_customer(
+			{
+				"customer_name": f"{PREFIX} Cash Buyer",
+				"customer_type": "Individual",
+				"customer_group": "Individual",
+				"territory": "Saudi Arabia",
+				"payment_terms": self.cash_terms,
+			}
+		)
+		self.assertTrue(cash_customer["cash_only"])
+		self.assertFalse(customers.get_customer(self.customer)["cash_only"])
+		lines = [{"item_code": "T-VAL", "qty": 2, "dims": {"production_year": "2025"}}]
+		total = catalog.quote_sale(customer=cash_customer["name"], lines=lines)["rounded_total"]
+
+		def sale(payments):
+			return sales.create_sale(
+				client_ref=ref(), customer=cash_customer["name"], lines=lines, payments=payments
+			)
+
+		self.assertFails(lambda: sale([]), "paid now")
+		self.assertFails(lambda: sale([{"mode_of_payment": "Cash", "amount": total - 1}]), "paid now")
+		result = sale([{"mode_of_payment": "Cash", "amount": total}])
+		self.assertEqual(result["order"]["status"]["payment"], "done")
+
+		# free credit counts towards the next order
+		sales.register_payment(
+			client_ref=ref(),
+			customer=cash_customer["name"],
+			payments=[{"mode_of_payment": "Cash", "amount": total}],
+		)
+		self.assertIn("Sales Order", doctypes(sale([])))
+
+	def test_92_minimum_margin_over_valuation(self):
+		frappe.db.set_single_value("Selling Settings", "ksa_min_margin_percent", 10)
+		try:
+			minimum = margins.minimum_rates(["T-MIC"], self.warehouse)["T-MIC"]
+			self.assertGreater(minimum["valuation_rate"], 0)
+			self.assertAlmostEqual(minimum["min_rate"], round(minimum["valuation_rate"] * 1.1, 2), delta=0.01)
+			card = next(i for i in catalog.search_items("T-MIC")["items"] if i["item_code"] == "T-MIC")
+			self.assertAlmostEqual(card["min_rate"], minimum["min_rate"], delta=0.01)
+
+			below = minimum["min_rate"] - 5
+			line = {"item_code": "T-MIC", "qty": 1, "dims": {"production_year": "2025"}}
+			quote = catalog.quote_sale(customer=self.customer, lines=[{**line, "rate": below}])
+			self.assertAlmostEqual(quote["lines"][0]["min_rate"], minimum["min_rate"], delta=0.01)
+			self.assertFails(lambda: self.sale([{**line, "rate": below}]), "minimum")
+			self.assertFails(
+				lambda: self.sale(
+					[{**line, "rate": minimum["min_rate"] + 1}], discount={"type": "pct", "value": 10}
+				),
+				"minimum",
+			)
+			result = self.sale([{**line, "rate": minimum["min_rate"] + 1}])
+			so_line = result["order"]["lines"][0]
+			self.assertFails(
+				lambda: sales.update_order(
+					client_ref=ref(),
+					sales_order=result["order"]["name"],
+					lines=[{**line, "so_detail": so_line["so_detail"], "rate": below}],
+				),
+				"minimum",
+			)
+
+			frappe.db.set_value("Item", "T-MIC", "ksa_min_margin_percent", 50)
+			self.assertAlmostEqual(
+				margins.minimum_rates(["T-MIC"], self.warehouse)["T-MIC"]["min_rate"],
+				round(minimum["valuation_rate"] * 1.5, 2),
+				delta=0.01,
+			)
+		finally:
+			frappe.db.set_single_value("Selling Settings", "ksa_min_margin_percent", 0)
+			frappe.db.set_value("Item", "T-MIC", "ksa_min_margin_percent", 0)
+
+	def test_93_edit_order_with_supplier_line(self):
+		result = self.sale(
+			[
+				{"item_code": "T-MIC", "qty": 60, "dims": {"production_year": "2025"}, "drop_ship": 1},
+				{"item_code": "T-VAL", "qty": 1, "dims": {"production_year": "2025"}},
+			],
+			drop_ship={"supplier": self.supplier, "rates": {"T-MIC": 265}},
+		)
+		order = result["order"]
+		supplier_line = next(l for l in order["lines"] if l["from_supplier"])
+		self.assertEqual(supplier_line["supplier"], self.supplier)
+		self.assertIsNone(order["edit_block"])
+
+		edited_lines = [
+			{
+				"so_detail": supplier_line["so_detail"],
+				"item_code": "T-MIC",
+				"qty": 70,
+				"dims": {"production_year": "2025"},
+				"drop_ship": 1,
+			},
+			{"item_code": "T-VAL", "qty": 3, "dims": {"production_year": "2025"}},
+		]
+		# the live quote while editing has no supplier dialog: it must not ask for one
+		self.assertTrue(catalog.quote_sale(customer=self.customer, lines=edited_lines)["grand_total"] > 0)
+
+		result = sales.update_order(client_ref=ref(), sales_order=order["name"], lines=edited_lines)
+		rows = {l["item_code"]: l for l in result["order"]["lines"]}
+		self.assertEqual((rows["T-MIC"]["qty"], rows["T-MIC"]["from_supplier"]), (70, 1))
+		self.assertEqual(rows["T-MIC"]["supplier"], self.supplier)
+		self.assertEqual(rows["T-VAL"]["qty"], 3)
+
+		self.assertFails(
+			lambda: sales.update_order(
+				client_ref=ref(),
+				sales_order=order["name"],
+				lines=[
+					*edited_lines,
+					{"item_code": "T-DROP", "qty": 2, "dims": {"production_year": "2025"}, "drop_ship": 1},
+				],
+			),
+			"new sale",
+		)
+
+	def test_94_sales_invoice_from_another_site_to_purchase_invoice(self):
+		from ksa_retail.purchasing import make_purchase_invoice_from_sales_invoice as convert
+
+		result = self.sale(
+			[
+				{"item_code": "T-MIC", "qty": 2, "rate": 420, "dims": {"production_year": "2024"}},
+				{"item_code": "T-VAL", "qty": 4, "dims": {"production_year": "2025"}},
+			],
+			deliver=1,
+		)
+		result = sales.invoice_order(client_ref=ref(), sales_order=result["order"]["name"])
+		source = frappe.get_doc("Sales Invoice", first(result, "Sales Invoice")).as_dict(
+			convert_dates_to_str=True
+		)
+		seller = f"{PREFIX} Seller Co"
+		frappe.get_doc(
+			{
+				"doctype": "Supplier",
+				"supplier_name": seller,
+				"supplier_group": frappe.db.get_value("Supplier Group", {"is_group": 0}),
+			}
+		).insert()
+		source["company"] = seller  # as issued by the other site's company
+		seller_supplier = frappe.db.get_value("Supplier", {"supplier_name": seller})
+		# the seller calls T-MIC "PIR-205": mapped in T-MIC's Supplier Items; T-VAL keeps its code
+		mic = frappe.get_doc("Item", "T-MIC")
+		mic.append("supplier_items", {"supplier": seller_supplier, "supplier_part_no": "PIR-205"})
+		mic.save()
+		for row in source["items"]:
+			if row["item_code"] == "T-MIC":
+				row["item_code"] = "PIR-205"
+		payload = json.dumps({"data": source}, default=str)
+
+		made = convert(doc=payload)
+		self.assertTrue(made["created"])
+		self.assertAlmostEqual(made["difference"], 0, delta=0.01, msg="same VAT rate on both sides")
+		invoice = frappe.get_doc("Purchase Invoice", made["name"])
+		self.assertEqual(
+			(invoice.docstatus, invoice.update_stock, invoice.supplier, invoice.bill_no),
+			(0, 1, frappe.db.get_value("Supplier", {"supplier_name": seller}), source["name"]),
+		)
+		self.assertFalse(invoice.set_warehouse)
+		got = [(r.item_code, r.qty, r.rate, r.production_year, r.warehouse) for r in invoice.items]
+		want = [
+			("T-MIC" if r["item_code"] == "PIR-205" else r["item_code"], r["qty"], r["rate"], r["production_year"], None)
+			for r in source["items"]
+		]
+		self.assertEqual(got, want)
+
+		again = convert(doc=payload)
+		self.assertEqual((again["created"], again["name"]), (False, made["name"]))
+
+		# the warehouse is picked before submitting, then stock comes in per production year
+		invoice.set_warehouse = self.warehouse
+		for row in invoice.items:
+			row.warehouse = self.warehouse
+		invoice.save()
+		invoice.submit()
+		self.assertEqual(
+			frappe.db.get_value(
+				"Stock Ledger Entry",
+				{"voucher_no": invoice.name, "item_code": "T-MIC", "is_cancelled": 0},
+				"production_year",
+			),
+			"2024",
+		)
+
+		self.assertFails(
+			lambda: convert(doc={**source, "name": "X-1", "items": [{**source["items"][0], "item_code": "NOPE"}]}),
+			"supplier part no",
+		)
+		valve = frappe.get_doc("Item", "T-VAL")
+		valve.append("supplier_items", {"supplier": seller_supplier, "supplier_part_no": "PIR-205"})
+		valve.save()
+		self.assertFails(lambda: convert(doc={**source, "name": "X-4"}), "more than one item")
+		self.assertFails(lambda: convert(doc={**source, "name": "X-2", "is_return": 1}), "return")
+		self.assertFails(lambda: convert(doc={**source, "name": "X-3", "company": "Nobody Ltd"}), "no supplier")

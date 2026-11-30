@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import { isBelowMinimum } from "../../domain/checkout";
 import { useI18n } from "../../i18n";
 import { useOrdersStore } from "../../stores/orders";
 import { useSaleStore } from "../../stores/sale";
@@ -77,6 +78,8 @@ function closeOrder() {
 						:line="line"
 						:amount="quotedLine(index)?.amount ?? null"
 						:quoted-rate="quotedLine(index)?.rate ?? null"
+						:min-rate="quotedLine(index)?.min_rate ?? null"
+						:below="isBelowMinimum(quotedLine(index))"
 					/>
 				</div>
 				<EmptyState v-else icon="box" :title="t('emptyCartTitle')" :hint="t('emptyCartHint')">

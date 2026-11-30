@@ -11,7 +11,7 @@ import AppIcon from "../common/AppIcon.vue";
 import MoneyAmount from "../common/MoneyAmount.vue";
 import QuantityStepper from "../common/QuantityStepper.vue";
 
-const props = defineProps<{ line: CartLine; amount: number | null; quotedRate: number | null }>();
+const props = defineProps<{ line: CartLine; amount: number | null; quotedRate: number | null; minRate?: number | null; below?: boolean }>();
 const sale = useSaleStore();
 const session = useSessionStore();
 const catalog = useCatalogStore();
@@ -48,7 +48,7 @@ function onRate(event: Event) {
 					>
 						<option v-for="value in choices[field] ?? [line.dims[field] ?? '']" :key="value" :value="value">{{ value }}</option>
 					</select>
-					<span class="badge badge--supplier">{{ t("supplierDelivery") }}</span>
+					<span class="badge badge--supplier">{{ t("fromSupplier") }}</span>
 				</template>
 				<bdi v-else-if="label" class="tag data">{{ label }}</bdi>
 			</span>
@@ -64,8 +64,11 @@ function onRate(event: Event) {
 			/>
 			<label class="cart-line__rate">
 				<span>{{ t("rate") }}</span>
-				<input class="input input--small data" type="number" min="0" step="0.01" :value="rate" @change="onRate" />
+				<input class="input input--small data" :class="{ 'is-below': below }" type="number" min="0" step="0.01" :value="rate" @change="onRate" />
 			</label>
+			<span v-if="minRate" class="cart-line__floor" :class="{ 'is-below': below }" :title="t('minRateHint')">
+				<AppIcon v-if="below" name="info" :size="13" />{{ t("minimum") }}&nbsp;<MoneyAmount :value="minRate" :currency="false" />
+			</span>
 			<button type="button" class="icon-button icon-button--danger" :aria-label="t('remove')" @click="sale.removeLine(line.key)"><AppIcon name="trash" :size="16" /></button>
 		</div>
 	</div>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { computed, onMounted, reactive, ref, watch } from "vue";
 import { catalogApi } from "../../api/endpoints";
 import { createLatest, debounce } from "../../composables/latest";
 import { useI18n } from "../../i18n";
@@ -21,6 +21,35 @@ const suppliers = ref<{ name: string; supplier_name: string }[] | null>(null);
 const chosen = ref<string | null>(null);
 const billNo = ref("");
 const request = createLatest();
+const rateRequest = createLatest();
+
+/** one purchase rate per item (stock UOM), suggested by the server, editable */
+const items = computed(() => {
+	const seen = new Map<string, string>();
+	for (const line of sale.lines) if (line.drop_ship && !seen.has(line.item_code)) seen.set(line.item_code, line.item_name);
+	return [...seen].map(([code, name]) => ({ code, name }));
+});
+const rates = reactive<Record<string, number | null>>({});
+const edited = new Set<string>();
+const ratesReady = computed(() => items.value.every((item) => (rates[item.code] ?? 0) > 0));
+
+async function loadRates() {
+	try {
+		const codes = items.value.map((item) => item.code);
+		const outcome = await rateRequest.run((signal) => catalogApi.purchaseRates(codes, chosen.value, { signal }));
+		if (outcome.superseded) return;
+		for (const code of codes) if (!edited.has(code)) rates[code] = outcome.value[code] || null;
+	} catch (error) {
+		ui.reportError(error);
+	}
+}
+watch(chosen, () => void loadRates());
+
+function setRate(code: string, event: Event) {
+	const value = (event.target as HTMLInputElement).value;
+	edited.add(code);
+	rates[code] = value === "" ? null : Math.max(0, Number(value));
+}
 
 async function load(text: string) {
 	try {
@@ -31,11 +60,20 @@ async function load(text: string) {
 	}
 }
 const loadSoon = debounce((text: string) => void load(text), 250);
-onMounted(() => void load(""));
+onMounted(() => {
+	void load("");
+	void loadRates();
+});
 
 async function confirm() {
 	if (!chosen.value) return;
-	const ok = await sale.createSale(props.deliver, { supplier: chosen.value, bill_no: billNo.value.trim() || null });
+	if (!ratesReady.value) {
+		ui.notify(t("purchaseRateMissing"), "error");
+		return;
+	}
+	const purchaseRates: Record<string, number> = {};
+	for (const item of items.value) purchaseRates[item.code] = rates[item.code] ?? 0;
+	const ok = await sale.createSale(props.deliver, { supplier: chosen.value, bill_no: billNo.value.trim() || null, rates: purchaseRates });
 	if (ok) emit("close");
 }
 </script>
@@ -69,13 +107,29 @@ async function confirm() {
 				<strong>{{ supplier.supplier_name }}</strong><bdi class="data">{{ supplier.name }}</bdi>
 			</button>
 		</div>
+		<fieldset class="purchase-rates">
+			<legend class="field__label">{{ t("purchaseRates") }}</legend>
+			<label v-for="item in items" :key="item.code" class="purchase-rate">
+				<span class="purchase-rate__item"><span>{{ item.name }}</span><bdi class="data">{{ item.code }}</bdi></span>
+				<input
+					class="input input--small data"
+					:class="{ 'is-below': !(rates[item.code] ?? 0) }"
+					type="number"
+					min="0"
+					step="0.01"
+					:value="rates[item.code] ?? ''"
+					:aria-label="`${t('purchaseRates')} ${item.name}`"
+					@change="setRate(item.code, $event)"
+				/>
+			</label>
+		</fieldset>
 		<label class="field">
 			<span class="field__label">{{ t("supplierInvoiceNo") }}</span>
 			<input v-model="billNo" class="input" dir="ltr" />
 			<span v-if="session.boot.bill_no_required" class="field__help">{{ t("supplierInvoiceLater") }}</span>
 		</label>
 		<template #actions>
-			<button type="button" class="button button--primary" :class="{ 'is-busy': Boolean(sale.busy) }" :disabled="!chosen || Boolean(sale.busy)" @click="confirm">
+			<button type="button" class="button button--primary" :class="{ 'is-busy': Boolean(sale.busy) }" :disabled="!chosen || !ratesReady || Boolean(sale.busy)" @click="confirm">
 				<AppIcon name="truck" />{{ t("confirm") }}
 			</button>
 		</template>

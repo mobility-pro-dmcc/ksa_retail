@@ -9,7 +9,7 @@ import frappe
 from frappe import _
 from frappe.utils import flt, nowdate
 
-from ksa_retail.pos import dimensions, stock
+from ksa_retail.pos import dimensions, margins, stock
 from ksa_retail.pos.context import get_context, require_warehouse
 from ksa_retail.pos.inputs import Discount, DropShip, SaleLine
 
@@ -43,8 +43,9 @@ def build_sales_order(
 
 	supplier = drop_ship.supplier if drop_ship else None
 	if drop_ship and not supplier:
-		frappe.throw(_("Select the supplier who will deliver directly."))
-	any_line_flagged = any(line.drop_ship for line in lines)
+		frappe.throw(_("Select the supplier to buy from."))
+	# the live quote only needs totals: a supplier line without its supplier yet is fine there
+	needs_supplier = validate_stock
 
 	for line in lines:
 		row = order.append(
@@ -59,11 +60,14 @@ def build_sales_order(
 		for dimension in dimensions.order_line_dimensions():
 			if line.dims.get(dimension.source):
 				row.set(dimension.source, line.dims[dimension.source])
-		if supplier and (line.drop_ship or not any_line_flagged):
-			row.delivered_by_supplier = 1
-			row.supplier = supplier
-		elif line.drop_ship:
-			frappe.throw(_("Select the supplier who will deliver {0} directly.").format(line.item_code))
+		if line.drop_ship:
+			# "Order from supplier": an ordinary line, bought into our warehouse with a
+			# Purchase Invoice (purchasing.purchase_for_order) and then delivered from stock
+			line_supplier = line.supplier or supplier
+			if line_supplier:
+				row.ksa_supplier = line_supplier
+			elif needs_supplier:
+				frappe.throw(_("Select the supplier to buy {0} from.").format(line.item_code))
 		if validate_stock:
 			_require_dimensions(row, line)
 
@@ -130,6 +134,7 @@ def totals(doc) -> dict:
 			{
 				"item_code": d.item_code,
 				"rate": flt(d.rate),
+				"net_rate": flt(d.net_rate),
 				"amount": flt(d.amount),
 				"price_list_rate": flt(d.price_list_rate),
 			}
@@ -142,4 +147,8 @@ def quote(customer: str | None, lines: list[SaleLine], discount: Discount | None
 	"""Live totals for the cart, calculated by ERPNext exactly as the order will be."""
 	if not lines:
 		return None
-	return totals(build_sales_order(customer, lines, discount, validate_stock=False))
+	order = build_sales_order(customer, lines, discount, validate_stock=False)
+	result = totals(order)
+	for line, minimum in zip(result["lines"], margins.line_minimums(order), strict=True):
+		line["min_rate"] = minimum
+	return result

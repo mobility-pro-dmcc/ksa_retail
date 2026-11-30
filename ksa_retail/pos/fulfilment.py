@@ -78,6 +78,7 @@ def deliver_order(order_name: str, requested: dict | None = None, bill_no: str |
 			frappe.throw(_("Everything on {0} is already delivered.").format(order_name))
 		return created
 
+	_require_supplier_purchase(order, quantities)
 	used: dict = {}
 	# 1) legacy: invoiced before delivery -> deliver from the invoice (keeps SI <-> DN link)
 	for invoice in _invoices_pending_delivery(order_name):
@@ -102,6 +103,26 @@ def deliver_order(order_name: str, requested: dict | None = None, bill_no: str |
 	if not created:
 		frappe.throw(_("Nothing selected to deliver."))
 	return created
+
+
+def _require_supplier_purchase(order, quantities: dict) -> None:
+	"""Lines bought from a supplier are in stock only once their Purchase Invoice is
+	submitted: say which draft to finish instead of a bare stock error."""
+	if not any(d.get("ksa_supplier") and d.name in quantities for d in order.items):
+		return
+	if frappe.db.exists("Purchase Invoice", {"ksa_sales_order": order.name, "docstatus": 1}):
+		return
+	drafts = frappe.get_all(
+		"Purchase Invoice", filters={"ksa_sales_order": order.name, "docstatus": 0}, pluck="name"
+	)
+	if drafts:
+		frappe.throw(
+			_(
+				"The items from the supplier are not in stock yet: add the supplier's invoice number to "
+				"Purchase Invoice {0} and submit it, then deliver."
+			).format(", ".join(drafts)),
+			title=_("Waiting for Supplier Invoice"),
+		)
 
 
 def _submit_delivery(delivery) -> tuple:
