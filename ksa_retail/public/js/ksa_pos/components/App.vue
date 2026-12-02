@@ -88,6 +88,9 @@ onBeforeUnmount(() => {
 			</div>
 			<div class="topbar__tools">
 				<WarehousePicker />
+				<button type="button" class="topbar__toggle" :aria-label="t('salesReport')" :title="t('salesReport')" @click="ui.openDialog({ kind: 'report' })">
+					<AppIcon name="chart" />
+				</button>
 				<button
 					type="button"
 					class="topbar__toggle"

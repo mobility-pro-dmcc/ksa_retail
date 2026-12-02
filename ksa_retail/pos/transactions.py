@@ -30,7 +30,14 @@ def create_sale(
 		return result(customer, existing, [])
 
 	from_supplier = any(line.drop_ship for line in lines)
-	if from_supplier and deliver and not (drop_ship and drop_ship.bill_no) and fulfilment.bill_no_required():
+	receipt = bool(drop_ship and drop_ship.supplier_delivers)
+	if (
+		from_supplier
+		and deliver
+		and not receipt  # a Purchase Receipt brings the stock in without the invoice number
+		and not (drop_ship and drop_ship.bill_no)
+		and fulfilment.bill_no_required()
+	):
 		frappe.throw(
 			_("Enter the supplier's invoice number to deliver now: the goods enter stock with it."),
 			title=_("Missing Value"),
@@ -45,7 +52,10 @@ def create_sale(
 	fulfilment.lock_order(order.name)
 	if from_supplier:
 		created += purchase_for_order(
-			order, drop_ship.bill_no if drop_ship else None, drop_ship.rates if drop_ship else {}
+			order,
+			drop_ship.bill_no if drop_ship else None,
+			drop_ship.rates if drop_ship else {},
+			supplier_delivers=receipt,
 		)
 	if deliver:
 		created += fulfilment.deliver_order(order.name)

@@ -11,9 +11,10 @@ from ksa_retail.pos.fulfilment import bill_no_required
 PREFERENCE_KEYS = ("mode_of_payment", "lang", "theme", "warehouse")
 PREFERENCE_VALUES = {"lang": ("en", "ar"), "theme": ("", "light", "dark")}
 PRINTABLE_DOCTYPES = (
-	"Sales Order", "Delivery Note", "Sales Invoice", "Payment Entry", "Purchase Order", "Purchase Invoice",
+	"Sales Order", "Delivery Note", "Sales Invoice", "Payment Entry", "Purchase Order",
+	"Purchase Receipt", "Purchase Invoice",
 )  # fmt: skip
-PERMISSION_DOCTYPES = ("Customer", *PRINTABLE_DOCTYPES)
+PERMISSION_DOCTYPES = ("Customer", "Supplier", "Item", "Brand", *PRINTABLE_DOCTYPES)
 
 
 def get_boot() -> dict:

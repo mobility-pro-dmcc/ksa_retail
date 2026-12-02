@@ -11,6 +11,7 @@ const DOCTYPE_KEYS: Record<LinkedDoctype, TextKey> = {
 	"Sales Invoice": "doctypeSalesInvoice",
 	"Payment Entry": "doctypePaymentEntry",
 	"Purchase Order": "doctypePurchaseOrder",
+	"Purchase Receipt": "doctypePurchaseReceipt",
 	"Purchase Invoice": "doctypePurchaseInvoice",
 };
 

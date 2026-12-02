@@ -2,11 +2,15 @@
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { catalogApi } from "../../api/endpoints";
 import { createLatest, debounce } from "../../composables/latest";
+import { collectValues, initialValues } from "../../domain/forms";
 import { useI18n } from "../../i18n";
 import { useSaleStore } from "../../stores/sale";
 import { useSessionStore } from "../../stores/session";
 import { useUiStore } from "../../stores/ui";
 import AppIcon from "../common/AppIcon.vue";
+import QuickEntryFields from "../common/QuickEntryFields.vue";
+import SegmentedControl from "../common/SegmentedControl.vue";
+import type { FormField } from "../../types";
 import ModalDialog from "./ModalDialog.vue";
 
 const props = defineProps<{ deliver: boolean }>();
@@ -20,6 +24,9 @@ const query = ref("");
 const suppliers = ref<{ name: string; supplier_name: string }[] | null>(null);
 const chosen = ref<string | null>(null);
 const billNo = ref("");
+/** "receipt": the supplier delivers (Purchase Receipt + invoice without stock) */
+const mode = ref<"invoice" | "receipt">("invoice");
+const setMode = (value: string) => (mode.value = value === "receipt" ? "receipt" : "invoice");
 const request = createLatest();
 const rateRequest = createLatest();
 
@@ -65,6 +72,46 @@ onMounted(() => {
 	void loadRates();
 });
 
+// ------------------------------------------------------------------ new supplier (quick entry)
+const creating = ref(false);
+const supplierFields = ref<FormField[] | null>(null);
+const supplierValues = reactive<Record<string, string | number>>({});
+const supplierErrors = reactive<Record<string, boolean>>({});
+const savingSupplier = ref(false);
+
+async function startCreate() {
+	creating.value = true;
+	if (supplierFields.value) return;
+	try {
+		supplierFields.value = await catalogApi.supplierForm();
+		Object.assign(supplierValues, initialValues(supplierFields.value), query.value.trim() ? { supplier_name: query.value.trim() } : {});
+	} catch (error) {
+		ui.reportError(error);
+		creating.value = false;
+	}
+}
+
+async function saveSupplier() {
+	if (!supplierFields.value || savingSupplier.value) return;
+	const result = collectValues(supplierFields.value, supplierValues);
+	Object.assign(supplierErrors, result.errors);
+	if (!result.valid) return;
+	savingSupplier.value = true;
+	try {
+		const created = await catalogApi.registerSupplier(result.payload);
+		suppliers.value = [created, ...(suppliers.value ?? []).filter((s) => s.name !== created.name)];
+		chosen.value = created.name;
+		query.value = "";
+		creating.value = false;
+		supplierFields.value = null;
+		ui.notify(t("supplierCreated"), "success", [created.supplier_name]);
+	} catch (error) {
+		ui.reportError(error);
+	} finally {
+		savingSupplier.value = false;
+	}
+}
+
 async function confirm() {
 	if (!chosen.value) return;
 	if (!ratesReady.value) {
@@ -73,13 +120,27 @@ async function confirm() {
 	}
 	const purchaseRates: Record<string, number> = {};
 	for (const item of items.value) purchaseRates[item.code] = rates[item.code] ?? 0;
-	const ok = await sale.createSale(props.deliver, { supplier: chosen.value, bill_no: billNo.value.trim() || null, rates: purchaseRates });
+	const ok = await sale.createSale(props.deliver, {
+		supplier: chosen.value,
+		bill_no: billNo.value.trim() || null,
+		rates: purchaseRates,
+		supplier_delivers: mode.value === "receipt",
+	});
 	if (ok) emit("close");
 }
 </script>
 
 <template>
-	<ModalDialog :title="t('supplierTitle')" :hint="t('supplierHint')" @close="emit('close')">
+	<ModalDialog :title="creating ? t('newSupplier') : t('supplierTitle')" :hint="creating ? t('newSupplierHint') : t('supplierHint')" :wide="creating" @close="emit('close')">
+		<template v-if="creating">
+			<div v-if="!supplierFields" class="skeleton skeleton--form" />
+			<form v-else novalidate @submit.prevent="saveSupplier">
+				<QuickEntryFields :fields="supplierFields" :values="supplierValues" :errors="supplierErrors" autofocus="supplier_name" />
+				<button type="submit" hidden />
+			</form>
+		</template>
+		<template v-else>
+		<div class="supplier-search">
 		<label class="search-field">
 			<AppIcon name="search" />
 			<span class="visually-hidden">{{ t("searchSuppliers") }}</span>
@@ -92,6 +153,10 @@ async function confirm() {
 				@input="loadSoon(query)"
 			/>
 		</label>
+		<button v-if="session.can('Supplier', 'create')" type="button" class="button button--quiet" @click="startCreate">
+			<AppIcon name="plus" /><span>{{ t("newSupplier") }}</span>
+		</button>
+		</div>
 		<div class="supplier-list" role="radiogroup" :aria-label="t('searchSuppliers')">
 			<div v-if="suppliers === null" class="skeleton skeleton--row" />
 			<p v-else-if="!suppliers.length" class="notice">{{ t("noSuppliers") }}</p>
@@ -106,6 +171,19 @@ async function confirm() {
 			>
 				<strong>{{ supplier.supplier_name }}</strong><bdi class="data">{{ supplier.name }}</bdi>
 			</button>
+		</div>
+		<div class="field">
+			<span class="field__label">{{ t("supplierHow") }}</span>
+			<SegmentedControl
+				:model-value="mode"
+				:label="t('supplierHow')"
+				:options="[
+					{ value: 'invoice', label: t('supplierModeInvoice') },
+					{ value: 'receipt', label: t('supplierModeReceipt') },
+				]"
+				@update:model-value="setMode"
+			/>
+			<span class="field__help">{{ mode === "receipt" ? t("supplierModeReceiptHint") : t("supplierModeInvoiceHint") }}</span>
 		</div>
 		<fieldset class="purchase-rates">
 			<legend class="field__label">{{ t("purchaseRates") }}</legend>
@@ -126,10 +204,19 @@ async function confirm() {
 		<label class="field">
 			<span class="field__label">{{ t("supplierInvoiceNo") }}</span>
 			<input v-model="billNo" class="input" dir="ltr" />
-			<span v-if="session.boot.bill_no_required" class="field__help">{{ t("supplierInvoiceLater") }}</span>
+			<span v-if="session.boot.bill_no_required" class="field__help">{{
+				mode === "receipt" ? t("supplierReceiptInvoiceLater") : t("supplierInvoiceLater")
+			}}</span>
 		</label>
+		</template>
 		<template #actions>
-			<button type="button" class="button button--primary" :class="{ 'is-busy': Boolean(sale.busy) }" :disabled="!chosen || !ratesReady || Boolean(sale.busy)" @click="confirm">
+			<template v-if="creating">
+				<button type="button" class="button" @click="creating = false">{{ t("backToSuppliers") }}</button>
+				<button type="button" class="button button--primary" :class="{ 'is-busy': savingSupplier }" :disabled="!supplierFields || savingSupplier" @click="saveSupplier">
+					<AppIcon name="plus" />{{ t("saveAndSelect") }}
+				</button>
+			</template>
+			<button v-else type="button" class="button button--primary" :class="{ 'is-busy': Boolean(sale.busy) }" :disabled="!chosen || !ratesReady || Boolean(sale.busy)" @click="confirm">
 				<AppIcon name="truck" />{{ t("confirm") }}
 			</button>
 		</template>

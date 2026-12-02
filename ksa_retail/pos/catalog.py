@@ -22,7 +22,7 @@ CORE_ITEM_FIELDS = {
 	"disabled",
 }
 # This app's own tyre fields on Item, always worth showing on the product card
-OWN_ITEM_FIELDS = ("tire_size", "tire_pattern", "ply_rating")
+OWN_ITEM_FIELDS = ("custom_tire_size", "tire_size", "tire_pattern", "ply_rating")
 
 
 def spec_fields(meta) -> list[str]:

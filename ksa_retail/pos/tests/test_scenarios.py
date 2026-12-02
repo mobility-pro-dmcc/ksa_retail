@@ -121,6 +121,12 @@ class TestPosScenarios(unittest.TestCase):
 			wire.save()
 		if not frappe.db.exists("Brand", "Michelin"):
 			frappe.get_doc({"doctype": "Brand", "brand": "Michelin", "custom_abbreviation": "MIC"}).insert()
+		if frappe.get_meta("Brand").has_field("custom_origin"):  # Item's Country of Origin comes from it
+			frappe.db.set_value("Brand", "Michelin", "custom_origin", "Saudi Arabia")
+		# the test items are referred to by code (the site may name Items by naming series)
+		frappe.db.set_single_value("Stock Settings", "item_naming_by", "Item Code")
+		frappe.db.set_default("item_naming_by", "Item Code")
+		item_meta = frappe.get_meta("Item")
 		size = (
 			frappe.db.exists("Tire Size", "205/55 R16")
 			or frappe.get_doc({"doctype": "Tire Size", "tire_size": "205/55 R16"}).insert().name
@@ -142,7 +148,7 @@ class TestPosScenarios(unittest.TestCase):
 					"is_stock_item": is_stock,
 					"brand": "Michelin",
 					"country_of_origin": "Saudi Arabia",
-					"tire_size": size,
+					**{f: size for f in ("tire_size", "custom_tire_size") if item_meta.has_field(f)},
 					"ply_rating": "P04",
 					"tire_pattern": "Primacy",
 					"has_batch_no": 1 if code == "T-MIC" else 0,
@@ -655,6 +661,136 @@ class TestPosScenarios(unittest.TestCase):
 		later = sales.deliver_order(client_ref=ref(), sales_order=self.legacy_drop_ship_order(1))
 		self.assertEqual(doctypes(later), ["Purchase Order"])
 		self.assertTrue(later["order"]["supplier_unbilled"])
+
+	def test_62_supplier_delivers_with_purchase_receipt(self):
+		"""Supplier delivers: a Purchase Receipt brings the stock in, the Purchase Invoice is
+		made from it without stock; delivery does not wait for the supplier's invoice."""
+		line = {"item_code": "T-MIC", "qty": 12, "dims": {"production_year": "2025"}, "drop_ship": 1}
+		result = self.sale(
+			[line],
+			deliver=1,
+			drop_ship={"supplier": self.supplier, "rates": {"T-MIC": 262}, "supplier_delivers": 1},
+		)
+		self.assertEqual(doctypes(result), ["Sales Order", "Purchase Receipt", "Purchase Invoice", "Delivery Note"])
+		self.assertEqual(result["order"]["status"]["delivery"], "done")
+		receipt = frappe.get_doc("Purchase Receipt", first(result, "Purchase Receipt"))
+		self.assertEqual((receipt.docstatus, receipt.ksa_sales_order), (1, result["order"]["name"]))
+		self.assertEqual(
+			(receipt.items[0].qty, receipt.items[0].rate, receipt.items[0].production_year, receipt.items[0].warehouse),
+			(12, 262, "2025", self.warehouse),
+		)
+		invoice = frappe.get_doc("Purchase Invoice", first(result, "Purchase Invoice"))
+		self.assertEqual((invoice.docstatus, invoice.update_stock), (0, 0), "draft: no supplier invoice number yet")
+		self.assertEqual(invoice.items[0].purchase_receipt, receipt.name)
+		self.assertFalse(frappe.db.exists("Stock Ledger Entry", {"voucher_no": invoice.name}))
+		self.assertEqual(
+			[d["name"] for d in result["order"]["documents"]["Purchase Receipt"]], [receipt.name]
+		)
+
+		billed = self.sale(
+			[{**line, "qty": 2}],
+			drop_ship={"supplier": self.supplier, "bill_no": "SUP-200", "rates": {"T-MIC": 262}, "supplier_delivers": 1},
+		)
+		invoice = frappe.get_doc("Purchase Invoice", first(billed, "Purchase Invoice"))
+		self.assertEqual((invoice.docstatus, invoice.update_stock, invoice.bill_no), (1, 0, "SUP-200"))
+
+	def test_62b_register_supplier_from_pos(self):
+		from ksa_retail.pos.api import catalog as catalog_api
+
+		form = catalog_api.get_supplier_form()
+		names = [f["fieldname"] for f in form if f["fieldtype"] not in ("Section Break", "Column Break")]
+		for expected in ("supplier_name", "supplier_group", "mobile_no", "address_line1", "city"):
+			self.assertIn(expected, names)
+		made = catalog_api.register_supplier(
+			values=json.dumps(
+				{
+					"supplier_name": f"{PREFIX} New Supplier",
+					"supplier_group": frappe.db.get_value("Supplier Group", {"is_group": 0}),
+					"supplier_type": "Company",
+					"mobile_no": "055 000 1111",
+					"ignored_field": "x",
+				}
+			)
+		)
+		self.assertEqual(made["supplier_name"], f"{PREFIX} New Supplier")
+		self.assertTrue(
+			frappe.db.exists("Dynamic Link", {"link_doctype": "Supplier", "link_name": made["name"], "parenttype": "Contact"})
+		)
+		self.assertIn(made["name"], [s["name"] for s in catalog_api.search_suppliers(query=f"{PREFIX} New")])
+
+	def test_63_create_item_from_pos(self):
+		from ksa_retail.pos.api import catalog as catalog_api
+
+		frappe.db.set_default("item_naming_by", "Naming Series")  # as on the site: automatic code
+		try:
+			form = catalog_api.get_item_form()
+			names = [f["fieldname"] for f in form]
+			self.assertNotIn("item_code", names)
+			values = {}
+			known = {"brand": "Michelin", "item_group": "Products", "stock_uom": "Nos", "ply_rating": "P04"}
+			for field in form:
+				name = field["fieldname"]
+				if not field["reqd"] or name in values:
+					continue
+				if name in known:
+					values[name] = known[name]
+				elif field.get("choices"):
+					values[name] = field["choices"][0]
+				else:
+					values[name] = f"Pattern {ref()[:6]}"
+			made = catalog_api.create_item(values=json.dumps(values))
+			item = frappe.get_doc("Item", made["item_code"])
+			self.assertEqual(item.brand, "Michelin")
+			if frappe.get_meta("Item").get_field("item_name").read_only:
+				abbreviation = frappe.db.get_value("Brand", "Michelin", "custom_abbreviation") or "Michelin"
+				self.assertTrue(item.item_name.startswith(abbreviation + " "), item.item_name)
+				self.assertTrue(item.item_name.endswith(values["tire_pattern"]), item.item_name)
+			self.assertFails(lambda: catalog_api.create_item(values=json.dumps(values)), "already exists")
+
+			# a brand made from the item dialog
+			brand_fields = [f["fieldname"] for f in catalog_api.get_brand_form()]
+			self.assertIn("brand", brand_fields)
+			brand_values = {"brand": f"{PREFIX} Brand"}
+			if "custom_abbreviation" in brand_fields:
+				brand_values["custom_abbreviation"] = "KTB"
+			if "custom_origin" in brand_fields:
+				brand_values["custom_origin"] = "Thailand"
+			made_brand = catalog_api.create_brand(values=json.dumps(brand_values))
+			self.assertEqual(made_brand["name"], f"{PREFIX} Brand")
+			self.assertFails(lambda: catalog_api.create_brand(values=json.dumps(brand_values)), "already exists")
+			item_with_brand = catalog_api.create_item(
+				values=json.dumps({**values, "brand": made_brand["name"], "tire_pattern": f"Pattern {ref()[:6]}"})
+			)
+			self.assertEqual(frappe.db.get_value("Item", item_with_brand["item_code"], "brand"), made_brand["name"])
+		finally:
+			frappe.db.set_default("item_naming_by", "Item Code")
+
+	def test_64_sales_and_payments_report(self):
+		from ksa_retail.pos import reports
+
+		before = reports.daily_summary()
+		self.assertEqual(before["from_date"], str(frappe.utils.getdate()))
+		self.sale(
+			[{"item_code": "T-VAL", "qty": 2, "dims": {"production_year": "2025"}}],
+			payments=[{"mode_of_payment": "Cash", "amount": 23}],
+		)
+		after = reports.daily_summary(mine=1)
+		self.assertEqual(after["orders"]["count"], reports.daily_summary(mine=1)["orders"]["count"])
+		total = reports.daily_summary()
+		self.assertEqual(total["orders"]["count"], before["orders"]["count"] + 1)
+		self.assertAlmostEqual(total["payments"]["received"], before["payments"]["received"] + 23, delta=0.01)
+		cash = next(m for m in total["payments"]["by_mode"] if m["mode_of_payment"] == "Cash")
+		self.assertGreaterEqual(cash["net"], 23)
+		self.assertFails(lambda: reports.daily_summary("2026-12-05", "2026-12-01"), "from date")
+
+		reports.export_xlsx()
+		from io import BytesIO
+
+		from openpyxl import load_workbook
+
+		book = load_workbook(BytesIO(frappe.response["filecontent"]))
+		self.assertEqual(len(book.worksheets), 4)
+		self.assertTrue(frappe.response["filename"].endswith(".xlsx"))
 
 	# ------------------------------------------------------------------ 7. returns
 	def test_70_returns(self):

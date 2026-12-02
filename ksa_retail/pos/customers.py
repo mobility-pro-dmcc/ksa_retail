@@ -161,17 +161,22 @@ def require_full_payment(customer: str, order, paid_now: float) -> None:
 
 
 def registration_form() -> list[dict]:
-	"""The fields of ERPNext's Customer quick entry, in its order: the Customer fields that
-	are mandatory or marked Allow in Quick Entry (with their section / column breaks), then
-	the primary contact and address sections. Breaks come back as layout entries."""
+	"""The fields of ERPNext's Customer quick entry (see quick_entry_form)."""
 	frappe.has_permission("Customer", "create", throw=True)
-	meta = frappe.get_meta("Customer")
 	selling = frappe.get_cached_doc("Selling Settings")
-	defaults = {
-		"customer_group": selling.get("customer_group"),
-		"territory": selling.get("territory"),
-		"country": frappe.db.get_single_value("System Settings", "country"),
-	}
+	return quick_entry_form(
+		"Customer",
+		{"customer_group": selling.get("customer_group"), "territory": selling.get("territory")},
+	)
+
+
+def quick_entry_form(doctype: str, defaults: dict) -> list[dict]:
+	"""ERPNext's contact-and-address quick entry (Customer, Supplier), in its order: the
+	DocType's fields that are mandatory or marked Allow in Quick Entry (with their section /
+	column breaks), then the primary contact and address sections. Breaks come back as
+	layout entries."""
+	meta = frappe.get_meta(doctype)
+	defaults = {"country": frappe.db.get_single_value("System Settings", "country"), **defaults}
 	own = [
 		df
 		for df in meta.fields
@@ -185,26 +190,36 @@ def registration_form() -> list[dict]:
 	extras = [
 		frappe._dict(f) for f in QUICK_ENTRY_EXTRAS if not f.get("fieldname") or f["fieldname"] not in present
 	]
-	return [_form_field(df, defaults) for df in [*own, *extras]]
+	return [form_field(df, defaults) for df in [*own, *extras]]
 
 
 def form_fieldnames() -> set[str]:
-	return {f["fieldname"] for f in registration_form() if f["fieldtype"] not in LAYOUT_TYPES}
+	return input_fieldnames(registration_form())
+
+
+def input_fieldnames(form: list[dict]) -> set[str]:
+	return {f["fieldname"] for f in form if f["fieldtype"] not in LAYOUT_TYPES}
 
 
 def register(values: dict) -> dict:
-	allowed = form_fieldnames()
+	doc = insert_quick_entry("Customer", values, form_fieldnames())
+	return summary(doc.name)
+
+
+def insert_quick_entry(doctype: str, values: dict, allowed: set[str]):
+	"""Inserts the document from the quick-entry values; ERPNext creates the primary contact
+	and address from the contact / address fields."""
 	clean = {k: v for k, v in (values or {}).items() if k in allowed and v not in (None, "")}
 	if clean.get("mobile_no"):
 		clean["mobile_no"] = cstr(clean["mobile_no"]).replace(" ", "")
 	if clean.get("address_line1") and not clean.get("city"):
 		frappe.throw(_("City is required when an address is entered."))
-	doc = frappe.get_doc({"doctype": "Customer", **clean})
+	doc = frappe.get_doc({"doctype": doctype, **clean})
 	doc.insert()
-	return summary(doc.name)
+	return doc
 
 
-def _form_field(df, defaults: dict) -> dict:
+def form_field(df, defaults: dict, choices_limit: int = LINK_CHOICES_LIMIT) -> dict:
 	label = df.label or ""
 	field = {
 		"fieldname": df.fieldname or "",
@@ -217,7 +232,7 @@ def _form_field(df, defaults: dict) -> dict:
 	}
 	if df.fieldtype in LAYOUT_TYPES:
 		return field
-	if df.fieldtype == "Select":
+	if df.fieldtype in ("Select", "Autocomplete"):
 		field["choices"] = [o for o in cstr(df.options).split("\n") if o]
 	elif df.fieldtype == "Link" and df.options:
 		link_meta = frappe.get_meta(df.options)
@@ -228,7 +243,7 @@ def _form_field(df, defaults: dict) -> dict:
 			df.options,
 			filters=filters,
 			pluck="name",
-			limit_page_length=LINK_CHOICES_LIMIT,
+			limit_page_length=choices_limit,
 			order_by="name asc",
 		)
 	return field

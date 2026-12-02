@@ -10,6 +10,7 @@ export const LINKED_DOCTYPES: readonly LinkedDoctype[] = [
 	"Sales Invoice",
 	"Payment Entry",
 	"Purchase Order",
+	"Purchase Receipt",
 	"Purchase Invoice",
 ];
 

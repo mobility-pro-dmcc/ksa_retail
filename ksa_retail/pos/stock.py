@@ -95,13 +95,21 @@ def is_stock_item(item_code: str) -> bool:
 
 
 def _awaiting_supplier_excluded() -> str:
-	"""Lines bought from a supplier hold stock only once their Purchase Invoice is submitted
-	(before that the goods are not here, and must not block selling what is on hand)."""
+	"""Lines bought from a supplier hold stock only once the goods came in: a submitted
+	Purchase Invoice (Update Stock) or Purchase Receipt for the order. Before that the goods
+	are not here and must not block selling what is on hand."""
 	if not frappe.get_meta("Sales Order Item").has_field("ksa_supplier"):
 		return ""
-	return """and not (ifnull(soi.ksa_supplier, '') != '' and not exists (
+	receipt = (
+		"""or exists (select 1 from `tabPurchase Receipt` prec
+				where prec.ksa_sales_order = soi.parent and prec.docstatus = 1)"""
+		if frappe.get_meta("Purchase Receipt").has_field("ksa_sales_order")
+		else ""
+	)
+	return f"""and not (ifnull(soi.ksa_supplier, '') != '' and not (exists (
 				select 1 from `tabPurchase Invoice` pinv
-				where pinv.ksa_sales_order = soi.parent and pinv.docstatus = 1))"""
+				where pinv.ksa_sales_order = soi.parent and pinv.docstatus = 1 and pinv.update_stock = 1)
+				{receipt}))"""
 
 
 def is_from_supplier(row) -> bool:

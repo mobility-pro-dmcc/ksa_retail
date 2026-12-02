@@ -3,12 +3,16 @@ import { inputValue } from "../../composables/events";
 import { onMounted } from "vue";
 import { useI18n } from "../../i18n";
 import { useCatalogStore } from "../../stores/catalog";
+import { useSessionStore } from "../../stores/session";
+import { useUiStore } from "../../stores/ui";
 import AppIcon from "../common/AppIcon.vue";
 import EmptyState from "../common/EmptyState.vue";
 import SegmentedControl from "../common/SegmentedControl.vue";
 import ProductCard from "./ProductCard.vue";
 
 const catalog = useCatalogStore();
+const session = useSessionStore();
+const ui = useUiStore();
 const { t } = useI18n();
 const VISIBLE_BRANDS = 10;
 
@@ -38,6 +42,9 @@ onMounted(() => {
 				]"
 				@update:model-value="onAvailability"
 			/>
+			<button v-if="session.can('Item', 'create')" type="button" class="button button--quiet" @click="ui.openDialog({ kind: 'item' })">
+				<AppIcon name="boxPlus" /><span>{{ t("newItem") }}</span>
+			</button>
 			<div class="chip-row" role="group" :aria-label="t('allBrands')">
 				<button
 					v-for="brand in catalog.brands.slice(0, VISIBLE_BRANDS)"
@@ -48,6 +55,9 @@ onMounted(() => {
 					@click="catalog.setBrand(brand)"
 				>
 					{{ brand }}
+				</button>
+				<button v-if="session.can('Brand', 'create')" type="button" class="filter-chip filter-chip--add" @click="ui.openDialog({ kind: 'brand' })">
+					<AppIcon name="plus" :size="13" />{{ t("newBrand") }}
 				</button>
 			</div>
 		</div>

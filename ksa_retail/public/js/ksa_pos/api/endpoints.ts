@@ -13,6 +13,7 @@ import type {
 	OrderDetail,
 	PaymentInput,
 	SaleLineInput,
+	SalesReport,
 	SupplierPurchase,
 	Totals,
 	TransactionResult,
@@ -43,6 +44,14 @@ export const catalogApi = {
 	dimensionValues: (fieldname: string) => call<string[]>(`${ROOT}.catalog.get_dimension_values`, { fieldname }),
 	suppliers: (query: string, options?: CallOptions) =>
 		call<{ name: string; supplier_name: string }[]>(`${ROOT}.catalog.search_suppliers`, { query }, options),
+	itemForm: () => call<FormField[]>(`${ROOT}.catalog.get_item_form`),
+	brandForm: () => call<FormField[]>(`${ROOT}.catalog.get_brand_form`),
+	createBrand: (values: Record<string, string | number>) => call<{ name: string }>(`${ROOT}.catalog.create_brand`, { values }),
+	supplierForm: () => call<FormField[]>(`${ROOT}.catalog.get_supplier_form`),
+	registerSupplier: (values: Record<string, string | number>) =>
+		call<{ name: string; supplier_name: string }>(`${ROOT}.catalog.register_supplier`, { values }),
+	createItem: (values: Record<string, string | number>) =>
+		call<{ item_code: string; item_name: string }>(`${ROOT}.catalog.create_item`, { values }),
 	purchaseRates: (itemCodes: string[], supplier: string | null, options?: CallOptions) =>
 		call<Record<string, number>>(`${ROOT}.catalog.purchase_rates`, { item_codes: itemCodes, supplier }, options),
 	quote: (customer: string | null, lines: SaleLineInput[], discount: DiscountInput | null, options?: CallOptions) =>
@@ -86,3 +95,15 @@ export const salesApi = {
 };
 
 export type { CatalogItem };
+
+export const reportsApi = {
+	salesAndPayments: (args: { from_date: string; to_date: string; mine: 0 | 1 }, options?: CallOptions) =>
+		call<SalesReport>(`${ROOT}.reports.sales_and_payments`, args, options),
+	/** a GET download: the browser sends the session cookie */
+	exportUrl: (args: { from_date: string; to_date: string; mine: 0 | 1 }) =>
+		`/api/method/${ROOT}.reports.export_sales_and_payments?${new URLSearchParams({
+			from_date: args.from_date,
+			to_date: args.to_date,
+			mine: String(args.mine),
+		}).toString()}`,
+};

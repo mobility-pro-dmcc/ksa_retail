@@ -447,6 +447,16 @@ def _linked_documents(order) -> dict:
 			)
 			if pi.name not in seen
 		]
+	purchase_receipts = (
+		frappe.get_all(
+			"Purchase Receipt",
+			filters={"ksa_sales_order": order.name, "docstatus": 1},
+			fields=["name", "posting_date", "status", "creation", "is_return"],
+			order_by="creation asc",
+		)
+		if frappe.get_meta("Purchase Receipt").has_field("ksa_sales_order")
+		else []
+	)
 	supplier_unbilled = any(po.status == "Delivered" and flt(po.per_billed) < 99.99 for po in purchase_orders)
 	for po in purchase_orders:
 		po.pop("per_billed", None)
@@ -456,6 +466,7 @@ def _linked_documents(order) -> dict:
 		"Sales Invoice": invoices,
 		"Payment Entry": payments,
 		"Purchase Order": purchase_orders,
+		"Purchase Receipt": purchase_receipts,
 		"Purchase Invoice": purchase_invoices,
 		"_supplier_unbilled": supplier_unbilled,
 	}

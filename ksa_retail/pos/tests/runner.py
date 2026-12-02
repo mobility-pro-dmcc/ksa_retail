@@ -28,6 +28,9 @@ def run(modules: str | None = None, verbosity: int = 2) -> dict:
 		result = unittest.TextTestRunner(verbosity=verbosity).run(suite)
 	finally:
 		frappe.db.rollback()
+		# settings changed inside the run (e.g. defaults) may sit in the cache: drop it so
+		# the site sees its real, rolled-back values again
+		frappe.clear_cache()
 		frappe.db.commit = real_commit
 		frappe.flags.ksa_pos_rollback_run = False
 	summary = {

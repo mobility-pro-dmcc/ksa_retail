@@ -89,6 +89,8 @@ class DropShip:
 	supplier: str | None
 	bill_no: str | None
 	rates: dict = field(default_factory=dict)
+	# the supplier delivers into our warehouse: Purchase Receipt + invoice without stock
+	supplier_delivers: bool = False
 
 
 def sale_lines(raw, dimension_fields: set[str]) -> list[SaleLine]:
@@ -179,6 +181,7 @@ def drop_ship(raw) -> DropShip | None:
 		supplier=text(data.get("supplier"), "Supplier"),
 		bill_no=text(data.get("bill_no"), "Bill No"),
 		rates=rates,
+		supplier_delivers=bool(data.get("supplier_delivers")),
 	)
 
 

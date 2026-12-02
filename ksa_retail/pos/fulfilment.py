@@ -112,6 +112,10 @@ def _require_supplier_purchase(order, quantities: dict) -> None:
 		return
 	if frappe.db.exists("Purchase Invoice", {"ksa_sales_order": order.name, "docstatus": 1}):
 		return
+	if frappe.get_meta("Purchase Receipt").has_field("ksa_sales_order") and frappe.db.exists(
+		"Purchase Receipt", {"ksa_sales_order": order.name, "docstatus": 1}
+	):
+		return
 	drafts = frappe.get_all(
 		"Purchase Invoice", filters={"ksa_sales_order": order.name, "docstatus": 0}, pluck="name"
 	)

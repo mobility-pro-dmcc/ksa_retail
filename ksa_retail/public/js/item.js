@@ -1,12 +1,14 @@
 frappe.ui.form.on('Item', {
 	brand(frm) { set_item_name(frm); },
+	custom_tire_size(frm) { set_item_name(frm); },
 	tire_size(frm) { set_item_name(frm); },
 	ply_rating(frm) { set_item_name(frm); },
 	tire_pattern(frm) { set_item_name(frm); }
 });
 
 function set_item_name(frm) {
-	const { brand, tire_size, ply_rating, tire_pattern } = frm.doc;
+	const { brand, ply_rating, tire_pattern } = frm.doc;
+	const tire_size = frm.doc.custom_tire_size || frm.doc.tire_size;
 
 	if (!brand) return;
 

@@ -21,7 +21,10 @@ export type Dialog =
 	| { kind: "invoice" }
 	| { kind: "return" }
 	| { kind: "supplier"; deliver: boolean }
-	| { kind: "billSupplier" };
+	| { kind: "billSupplier" }
+	| { kind: "item" }
+	| { kind: "brand" }
+	| { kind: "report" };
 
 const TOAST_MS: Record<ToastTone, number> = { success: 4500, error: 9000 };
 

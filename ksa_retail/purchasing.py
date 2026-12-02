@@ -5,7 +5,8 @@
   inventory dimension values, Update Stock on, warehouse left empty to be chosen before
   submitting.
 * `purchase_for_order`: the POS "Order from supplier" lines of a Sales Order, bought into
-  the selling warehouse with one Purchase Invoice.
+  the selling warehouse either with a Purchase Invoice that updates stock, or (the supplier
+  delivers) with a Purchase Receipt plus a Purchase Invoice made from it without stock.
 
 The purchase taxes come from this site's Purchase Taxes and Charges Template: the selling
 site's tax accounts do not exist here.
@@ -37,31 +38,50 @@ def build_purchase_invoice(
 	rows: {item_code, qty, rate, uom?, conversion_factor?, dims: {fieldname: value}}.
 	ERPNext fills accounts, UOMs and item defaults; rates, dimension values and the
 	warehouse are then set exactly as given (no warehouse = left empty)."""
+	return _build_purchase(
+		"Purchase Invoice",
+		supplier,
+		company,
+		rows,
+		warehouse,
+		{
+			"update_stock": 1,
+			"bill_no": bill_no,
+			"bill_date": getdate(bill_date) if bill_date else (nowdate() if bill_no else None),
+		},
+		currency,
+	)
+
+
+def build_purchase_receipt(supplier: str, company: str, rows: list[dict], warehouse: str):
+	"""An unsaved Purchase Receipt (the supplier delivered the goods into our warehouse)."""
+	return _build_purchase("Purchase Receipt", supplier, company, rows, warehouse, {})
+
+
+def _build_purchase(doctype, supplier, company, rows, warehouse, values, currency=None):
 	from ksa_retail.pos.fulfilment import purchase_tax_template, set_purchase_taxes
 
-	invoice = frappe.new_doc("Purchase Invoice")
-	invoice.update(
+	doc = frappe.new_doc(doctype)
+	doc.update(
 		{
 			"supplier": supplier,
 			"company": company,
 			"posting_date": nowdate(),
-			"update_stock": 1,
-			"bill_no": bill_no,
-			"bill_date": getdate(bill_date) if bill_date else (nowdate() if bill_no else None),
 			"set_warehouse": warehouse,
+			**values,
 		}
 	)
 	if currency:
-		invoice.currency = currency
+		doc.currency = currency
 	for row in rows:
 		item = {"item_code": row["item_code"], "qty": flt(row["qty"])}
 		for key in ("uom", "conversion_factor", "item_name", "description"):
 			if row.get(key):
 				item[key] = row[key]
-		invoice.append("items", item)
+		doc.append("items", item)
 
-	invoice.run_method("set_missing_values")
-	for item, row in zip(invoice.items, rows, strict=True):
+	doc.run_method("set_missing_values")
+	for item, row in zip(doc.items, rows, strict=True):
 		rate = flt(row["rate"])
 		item.update(
 			{
@@ -78,13 +98,13 @@ def build_purchase_invoice(
 		for fieldname, value in (row.get("dims") or {}).items():
 			if value and item.meta.has_field(fieldname):
 				item.set(fieldname, value)
-	invoice.set_warehouse = warehouse
+	doc.set_warehouse = warehouse
 	if not warehouse:
-		invoice.flags.ksa_keep_warehouse_empty = True  # see keep_warehouse_empty()
+		doc.flags.ksa_keep_warehouse_empty = True  # see keep_warehouse_empty()
 	if purchase_tax_template(company):
-		set_purchase_taxes(invoice)
-	invoice.calculate_taxes_and_totals()
-	return invoice
+		set_purchase_taxes(doc)
+	doc.calculate_taxes_and_totals()
+	return doc
 
 
 def keep_warehouse_empty(doc, method=None):
@@ -367,10 +387,18 @@ def default_purchase_rates(item_codes, supplier: str | None = None) -> dict[str,
 	return {c: flt(rates.get(c), 2) for c in codes}
 
 
-def purchase_for_order(order, bill_no: str | None, rates: dict[str, float]) -> list[tuple]:
-	"""A Purchase Invoice per supplier (Update Stock on, into the order's warehouse) for the
-	order's "from supplier" lines. Submitted when the supplier's invoice number is known (or
-	not required); otherwise a draft to complete in ERPNext before those lines are delivered."""
+def purchase_for_order(
+	order, bill_no: str | None, rates: dict[str, float], supplier_delivers: bool = False
+) -> list[tuple]:
+	"""Buys the order's "from supplier" lines into the order's warehouse, per supplier:
+
+	* default: a Purchase Invoice with Update Stock on;
+	* `supplier_delivers`: a Purchase Receipt (stock comes in with it) and a Purchase
+	  Invoice made from that receipt, Update Stock off.
+
+	The Purchase Invoice is submitted when the supplier's invoice number is known (or not
+	required); otherwise it is a draft to complete in ERPNext. Without a receipt, the lines
+	can be delivered only once that invoice is submitted."""
 	from ksa_retail.pos.fulfilment import bill_no_required
 
 	by_supplier: dict[str, list] = {}
@@ -380,6 +408,8 @@ def purchase_for_order(order, bill_no: str | None, rates: dict[str, float]) -> l
 	if not by_supplier:
 		return []
 	frappe.has_permission("Purchase Invoice", "create", throw=True)
+	if supplier_delivers:
+		frappe.has_permission("Purchase Receipt", "submit", throw=True)
 	submit = bool(bill_no) or not bill_no_required()
 	if submit:
 		frappe.has_permission("Purchase Invoice", "submit", throw=True)
@@ -402,9 +432,18 @@ def purchase_for_order(order, bill_no: str | None, rates: dict[str, float]) -> l
 					"dims": {f: line.get(f) for f in dimension_fields if line.get(f)},
 				}
 			)
-		invoice = build_purchase_invoice(
-			supplier, order.company, rows, warehouse=lines[0].warehouse or order.set_warehouse, bill_no=bill_no
-		)
+		warehouse = lines[0].warehouse or order.set_warehouse
+		if supplier_delivers:
+			receipt = build_purchase_receipt(supplier, order.company, rows, warehouse)
+			receipt.ksa_sales_order = order.name
+			if bill_no and receipt.meta.has_field("supplier_delivery_note"):
+				receipt.supplier_delivery_note = bill_no
+			receipt.insert()
+			receipt.submit()
+			created.append(("Purchase Receipt", receipt.name))
+			invoice = _invoice_from_receipt(receipt.name, bill_no)
+		else:
+			invoice = build_purchase_invoice(supplier, order.company, rows, warehouse=warehouse, bill_no=bill_no)
 		invoice.ksa_sales_order = order.name
 		if submit:
 			invoice.insert()
@@ -414,3 +453,17 @@ def purchase_for_order(order, bill_no: str | None, rates: dict[str, float]) -> l
 			invoice.insert()
 		created.append(("Purchase Invoice", invoice.name, "created" if submit else "draft"))
 	return created
+
+
+def _invoice_from_receipt(receipt_name: str, bill_no: str | None):
+	"""ERPNext's own Purchase Receipt -> Purchase Invoice mapping: linked rows, receipt's
+	rates, taxes and dimension values; the stock already came in with the receipt."""
+	from erpnext.stock.doctype.purchase_receipt.purchase_receipt import make_purchase_invoice
+
+	invoice = make_purchase_invoice(receipt_name)
+	invoice.update_stock = 0
+	invoice.posting_date = nowdate()
+	invoice.set_posting_time = 0
+	invoice.bill_no = bill_no
+	invoice.bill_date = nowdate() if bill_no else None
+	return invoice

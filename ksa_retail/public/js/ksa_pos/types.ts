@@ -28,9 +28,13 @@ export type PermissionDoctype =
 	| "Sales Invoice"
 	| "Payment Entry"
 	| "Purchase Order"
-	| "Purchase Invoice";
+	| "Purchase Receipt"
+	| "Purchase Invoice"
+	| "Supplier"
+	| "Item"
+	| "Brand";
 
-export type LinkedDoctype = Exclude<PermissionDoctype, "Customer">;
+export type LinkedDoctype = Exclude<PermissionDoctype, "Customer" | "Supplier" | "Item" | "Brand">;
 
 export interface Boot {
 	settings: {
@@ -247,4 +251,41 @@ export interface SupplierPurchase {
 	supplier: string;
 	bill_no: string | null;
 	rates: Record<string, number>;
+	/** the supplier delivers into our warehouse: Purchase Receipt + Purchase Invoice without stock */
+	supplier_delivers: boolean;
+}
+
+/** Sales and payments of a period (ksa_retail.pos.api.reports) */
+export interface ReportPayment {
+	name: string;
+	date: string;
+	customer: string;
+	customer_name: string;
+	payment_type: "Receive" | "Pay";
+	mode_of_payment: string | null;
+	amount: number;
+	reference_no: string | null;
+}
+
+export interface SalesReport {
+	from_date: string;
+	to_date: string;
+	company: string;
+	currency: string;
+	orders: { count: number; net_total: number; grand_total: number };
+	invoices: { count: number; net_total: number; taxes: number; grand_total: number; outstanding: number };
+	returns: { count: number; net_total: number; taxes: number; grand_total: number };
+	net_sales: number;
+	payments: {
+		received: number;
+		refunded: number;
+		net: number;
+		by_mode: { mode_of_payment: string; received: number; refunded: number; net: number }[];
+	};
+	rows: {
+		orders: { name: string; date: string; customer_name: string; grand_total: number; status: string }[];
+		invoices: { name: string; date: string; customer_name: string; is_return: 0 | 1; net_total: number; taxes: number; grand_total: number; outstanding_amount: number }[];
+		payments: ReportPayment[];
+	};
+	truncated: boolean;
 }

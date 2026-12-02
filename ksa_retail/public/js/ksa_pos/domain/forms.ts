@@ -72,3 +72,26 @@ export function isShown(dependsOn: string | null | undefined, values: Values): b
 	}
 	return any;
 }
+
+export type FormValues = Record<string, string | number>;
+
+/** Starting values: each field's default (checkboxes as 0 / 1). */
+export function initialValues(fields: readonly FormField[]): FormValues {
+	const values: FormValues = {};
+	for (const field of fields.filter(isInput)) values[field.fieldname] = field.fieldtype === "Check" ? Number(field.default ?? 0) : field.default ?? "";
+	return values;
+}
+
+/** Mandatory check over the fields that are shown; the payload holds only shown fields. */
+export function collectValues(fields: readonly FormField[], values: FormValues): { valid: boolean; errors: Record<string, boolean>; payload: FormValues } {
+	const errors: Record<string, boolean> = {};
+	const payload: FormValues = {};
+	let valid = true;
+	for (const field of fields.filter(isInput)) {
+		const visible = isShown(field.depends_on, values);
+		errors[field.fieldname] = visible && Boolean(field.reqd) && field.fieldtype !== "Check" && !String(values[field.fieldname] ?? "").trim();
+		valid &&= !errors[field.fieldname];
+		if (visible) payload[field.fieldname] = values[field.fieldname];
+	}
+	return { valid, errors, payload };
+}

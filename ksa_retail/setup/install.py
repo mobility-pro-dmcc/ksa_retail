@@ -12,8 +12,8 @@ is saved. Idempotent.
    client transaction id, used to block duplicate submissions.
 3. `ksa_min_margin_percent` on Selling Settings and Item: the minimum margin over
    valuation rate the POS allows when selling.
-4. `ksa_supplier` on Sales Order Item and `ksa_sales_order` on Purchase Invoice: order
-   lines bought from a supplier and the Purchase Invoice that buys them.
+4. `ksa_supplier` on Sales Order Item and `ksa_sales_order` on Purchase Invoice and
+   Purchase Receipt: order lines bought from a supplier and the documents buying them.
 """
 
 import frappe
@@ -110,6 +110,20 @@ SUPPLIER_PURCHASE_FIELDS = {
 		}
 	],
 	"Purchase Invoice": [
+		{
+			"fieldname": "ksa_sales_order",
+			"label": "For Sales Order",
+			"fieldtype": "Link",
+			"options": "Sales Order",
+			"insert_after": "supplier",
+			"read_only": 1,
+			"no_copy": 1,
+			"print_hide": 1,
+			"search_index": 1,
+			"module": "Ksa Retail",
+		}
+	],
+	"Purchase Receipt": [
 		{
 			"fieldname": "ksa_sales_order",
 			"label": "For Sales Order",

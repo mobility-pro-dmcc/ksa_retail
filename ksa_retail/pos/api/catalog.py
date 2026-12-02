@@ -48,3 +48,51 @@ def purchase_rates(item_codes=None, supplier: str | None = None):
 	if supplier:
 		frappe.has_permission("Supplier", "read", doc=supplier, throw=True)
 	return default_purchase_rates([str(c) for c in codes], supplier)
+
+
+@frappe.whitelist()
+@pos_endpoint
+def get_item_form():
+	from ksa_retail.pos import items
+
+	return items.item_form()
+
+
+@frappe.whitelist(methods=["POST"])
+@pos_endpoint
+def create_item(values):
+	from ksa_retail.pos import items
+
+	return items.create_item(inputs.parse_json(values, expected=dict, default={}))
+
+
+@frappe.whitelist()
+@pos_endpoint
+def get_supplier_form():
+	from ksa_retail.pos import suppliers
+
+	return suppliers.registration_form()
+
+
+@frappe.whitelist(methods=["POST"])
+@pos_endpoint
+def register_supplier(values):
+	from ksa_retail.pos import suppliers
+
+	return suppliers.register(inputs.parse_json(values, expected=dict, default={}))
+
+
+@frappe.whitelist()
+@pos_endpoint
+def get_brand_form():
+	from ksa_retail.pos import items
+
+	return items.brand_form()
+
+
+@frappe.whitelist(methods=["POST"])
+@pos_endpoint
+def create_brand(values):
+	from ksa_retail.pos import items
+
+	return items.create_brand(inputs.parse_json(values, expected=dict, default={}))

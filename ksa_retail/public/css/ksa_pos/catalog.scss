@@ -237,3 +237,12 @@
 .price-block--floor.is-warning {
 	color: var(--danger);
 }
+
+/* "New brand" at the end of the brand filters */
+.filter-chip--add {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-1);
+	border-style: dashed;
+	color: var(--ink-muted);
+}
