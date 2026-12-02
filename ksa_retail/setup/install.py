@@ -23,6 +23,10 @@ from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 def after_install(*args, **kwargs):
 	setup_custom_fields()
 
+	from ksa_retail.setup.server_scripts import install as install_batch_server_scripts
+
+	install_batch_server_scripts()
+
 
 def on_inventory_dimension_update(doc=None, method=None):
 	setup_custom_fields()
