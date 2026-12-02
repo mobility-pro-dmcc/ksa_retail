@@ -1199,11 +1199,12 @@ class TestPosScenarios(unittest.TestCase):
 		self.assertIn("Sales Order", doctypes(sale([])))
 
 	def test_92_minimum_margin_over_valuation(self):
-		frappe.db.set_single_value("Selling Settings", "ksa_min_margin_percent", 10)
+		frappe.db.set_value("Brand", "Michelin", "ksa_min_margin", 20)
 		try:
 			minimum = margins.minimum_rates(["T-MIC"], self.warehouse)["T-MIC"]
 			self.assertGreater(minimum["valuation_rate"], 0)
-			self.assertAlmostEqual(minimum["min_rate"], round(minimum["valuation_rate"] * 1.1, 2), delta=0.01)
+			self.assertAlmostEqual(minimum["min_rate"], round(minimum["valuation_rate"] + 20, 2), delta=0.01)
+			self.assertEqual(minimum["margin"], 20)
 			card = next(i for i in catalog.search_items("T-MIC")["items"] if i["item_code"] == "T-MIC")
 			self.assertAlmostEqual(card["min_rate"], minimum["min_rate"], delta=0.01)
 
@@ -1229,15 +1230,14 @@ class TestPosScenarios(unittest.TestCase):
 				"minimum",
 			)
 
-			frappe.db.set_value("Item", "T-MIC", "ksa_min_margin_percent", 50)
+			frappe.db.set_value("Brand", "Michelin", "ksa_min_margin", 50)
 			self.assertAlmostEqual(
 				margins.minimum_rates(["T-MIC"], self.warehouse)["T-MIC"]["min_rate"],
-				round(minimum["valuation_rate"] * 1.5, 2),
+				round(minimum["valuation_rate"] + 50, 2),
 				delta=0.01,
 			)
 		finally:
-			frappe.db.set_single_value("Selling Settings", "ksa_min_margin_percent", 0)
-			frappe.db.set_value("Item", "T-MIC", "ksa_min_margin_percent", 0)
+			frappe.db.set_value("Brand", "Michelin", "ksa_min_margin", 0)
 
 	def test_93_edit_order_with_supplier_line(self):
 		result = self.sale(

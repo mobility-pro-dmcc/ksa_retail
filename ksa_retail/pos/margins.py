@@ -1,9 +1,9 @@
 """Minimum selling rate: valuation rate plus a margin.
 
-Margin: the Item's own "Minimum Margin over Valuation (%)" when above 0, else the one in
-Selling Settings. Valuation rate (per stock UOM): the item's Bin in the selling warehouse,
-else its stock-weighted valuation across warehouses, else its last purchase rate. An item
-with no valuation yet has no minimum.
+Margin: an amount per stock unit, the "Minimum Margin over Valuation" of the item's Brand
+(none set: the valuation rate itself is the minimum). Valuation rate (per stock UOM): the
+item's Bin in the selling warehouse, else its stock-weighted valuation across warehouses,
+else its last purchase rate. An item with no valuation yet has no minimum.
 
 The check uses each line's net rate, after the transaction discount and before VAT, so a
 discount cannot take a line below the minimum either.
@@ -14,13 +14,6 @@ from frappe import _
 from frappe.utils import flt
 
 MONEY_EPSILON = 0.005
-
-
-def global_margin() -> float:
-	meta = frappe.get_meta("Selling Settings")
-	if not meta.has_field("ksa_min_margin_percent"):
-		return 0.0
-	return flt(frappe.db.get_single_value("Selling Settings", "ksa_min_margin_percent"))
 
 
 def valuation_rates(item_codes, warehouse: str | None) -> dict[str, float]:
@@ -59,19 +52,18 @@ def valuation_rates(item_codes, warehouse: str | None) -> dict[str, float]:
 
 
 def item_margins(item_codes) -> dict[str, float]:
+	"""{item_code: margin amount} from each item's Brand (one query)."""
 	codes = sorted(set(item_codes or []))
-	fallback = global_margin()
-	own = {}
-	if codes and frappe.get_meta("Item").has_field("ksa_min_margin_percent"):
-		own = dict(
-			frappe.get_all(
-				"Item",
-				filters={"name": ["in", codes]},
-				fields=["name", "ksa_min_margin_percent"],
-				as_list=True,
-			)
-		)
-	return {code: flt(own.get(code)) if flt(own.get(code)) > 0 else fallback for code in codes}
+	if not codes or not frappe.get_meta("Brand").has_field("ksa_min_margin"):
+		return dict.fromkeys(codes, 0.0)
+	rows = frappe.db.sql(
+		"""select item.name, brand.ksa_min_margin
+		from `tabItem` item left join `tabBrand` brand on brand.name = item.brand
+		where item.name in %s""",
+		(tuple(codes),),
+	)
+	margins = {code: flt(margin) for code, margin in rows}
+	return {code: margins.get(code, 0.0) for code in codes}
 
 
 def minimum_rates(item_codes, warehouse: str | None) -> dict[str, dict]:
@@ -85,7 +77,7 @@ def minimum_rates(item_codes, warehouse: str | None) -> dict[str, dict]:
 		result[code] = {
 			"valuation_rate": valuation,
 			"margin": margin,
-			"min_rate": flt(valuation * (1 + margin / 100), 2) if valuation > 0 else 0.0,
+			"min_rate": flt(valuation + margin, 2) if valuation > 0 else 0.0,
 		}
 	return result
 

@@ -109,6 +109,7 @@ export interface CatalogItem {
 	rate: number;
 	/** valuation rate + minimum margin, per stock UOM; 0 when the item has no valuation yet */
 	min_rate: number;
+	/** the Brand's minimum margin: an amount per stock unit */
 	min_margin: number;
 	specs: { label: string; value: string }[];
 	stock: StockBucket[];

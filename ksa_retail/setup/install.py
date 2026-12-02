@@ -10,8 +10,8 @@ is saved. Idempotent.
    the standard mappers (same fieldname => copied by get_mapped_doc).
 2. A hidden `ksa_pos_ref` field on Sales Order and Payment Entry stores the
    client transaction id, used to block duplicate submissions.
-3. `ksa_min_margin_percent` on Selling Settings and Item: the minimum margin over
-   valuation rate the POS allows when selling.
+3. `ksa_min_margin` on Brand: the minimum margin (amount) over valuation rate the POS
+   allows when selling an item of that brand.
 4. `ksa_supplier` on Sales Order Item and `ksa_sales_order` on Purchase Invoice and
    Purchase Receipt: order lines bought from a supplier and the documents buying them.
 """
@@ -67,30 +67,24 @@ def setup_custom_fields():
 	create_custom_fields(fields, ignore_validate=True, update=True)
 
 
-# Minimum selling rate = valuation rate + margin. The Item value wins when it is above 0.
+# Minimum selling rate = valuation rate + the Brand's margin (an amount per stock unit).
 MARGIN_FIELDS = {
-	"Selling Settings": [
+	"Brand": [
 		{
-			"fieldname": "ksa_min_margin_percent",
-			"label": "POS Minimum Margin over Valuation (%)",
-			"fieldtype": "Percent",
-			"insert_after": "validate_selling_price",
-			"description": "KSA Retail POS: an order cannot sell an item below its valuation rate "
-			"plus this margin. Items can set their own margin.",
-			"module": "Ksa Retail",
-		}
-	],
-	"Item": [
-		{
-			"fieldname": "ksa_min_margin_percent",
-			"label": "Minimum Margin over Valuation (%)",
-			"fieldtype": "Percent",
-			"insert_after": "max_discount",
-			"description": "KSA Retail POS. 0 uses the margin in Selling Settings.",
+			"fieldname": "ksa_min_margin",
+			"label": "Minimum Margin over Valuation",
+			"fieldtype": "Currency",
+			"insert_after": "custom_origin",
+			"allow_in_quick_entry": 1,
+			"non_negative": 1,
+			"description": "KSA Retail POS: an item of this brand cannot be sold below its valuation "
+			"rate plus this amount (per stock unit).",
 			"module": "Ksa Retail",
 		}
 	],
 }
+# replaced by the Brand margin (amount instead of percent)
+OBSOLETE_FIELDS = ("Item-ksa_min_margin_percent", "Selling Settings-ksa_min_margin_percent")
 
 
 # "Order from supplier" in the POS: the order line is bought with a Purchase Invoice

@@ -3,7 +3,7 @@ import { computed } from "vue";
 import { useI18n } from "../../i18n";
 import { useSaleStore } from "../../stores/sale";
 import { useSessionStore } from "../../stores/session";
-import { formatPercent } from "../../domain/money";
+import { formatAmount } from "../../domain/money";
 import type { CatalogItem } from "../../types";
 import AppIcon from "../common/AppIcon.vue";
 import MoneyAmount from "../common/MoneyAmount.vue";
@@ -47,7 +47,7 @@ const dimensionTitle = computed(() => session.dimensionFields.map((field) => ses
 			</span>
 			<span v-if="item.min_rate > 0" class="price-block price-block--floor" :class="{ 'is-warning': belowMinimum }" :title="t('minRateHint')">
 				<MoneyAmount :value="item.min_rate" />
-				<small>{{ m.minRate(formatPercent(item.min_margin)) }}</small>
+				<small>{{ m.minRate(formatAmount(item.min_margin)) }}</small>
 			</span>
 		</div>
 		<div class="product-card__stock">
