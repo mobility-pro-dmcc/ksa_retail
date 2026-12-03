@@ -85,7 +85,7 @@ function printSingle(doctypeName: LinkedDoctype) {
 				<div v-if="menu === 'deliver'" class="popover op-menu" role="menu">
 					<button type="button" role="menuitem" class="menu-item" :disabled="!hasWarehousePending" @click="deliver(false)">
 						<AppIcon name="warehouse" />
-						<span class="menu-item__text"><span>{{ t("deliverFromWarehouse") }}</span><small>{{ t("deliverFromWarehouseHint") }}</small></span>
+						<span class="menu-item__text"><span>{{ t("deliverFromWarehouse") }}</span></span>
 					</button>
 					<button
 						v-if="hasSupplierPending"
@@ -98,7 +98,6 @@ function printSingle(doctypeName: LinkedDoctype) {
 						<AppIcon name="box" />
 						<span class="menu-item__text">
 							<span>{{ t("supplierDelivers") }}</span>
-							<small>{{ t("supplierDeliversHint") }}</small>
 						</span>
 					</button>
 				</div>
@@ -120,7 +119,6 @@ function printSingle(doctypeName: LinkedDoctype) {
 				type="button"
 				class="operation"
 				:class="{ 'is-busy': sale.busy === 'invoice' }"
-				:title="t('invoiceHint')"
 				:disabled="!canInvoice || Boolean(sale.busy)"
 				@click="invoice"
 			>

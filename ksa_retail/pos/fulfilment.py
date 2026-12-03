@@ -106,27 +106,33 @@ def deliver_order(order_name: str, requested: dict | None = None, bill_no: str |
 
 
 def _require_supplier_purchase(order, quantities: dict) -> None:
-	"""Lines bought from a supplier are in stock only once their Purchase Invoice is
-	submitted: say which draft to finish instead of a bare stock error."""
-	if not any(d.get("ksa_supplier") and d.name in quantities for d in order.items):
+	"""Lines bought from a supplier are in stock only once their goods came in: name what
+	is still waiting instead of a bare stock error."""
+	lines = [d.name for d in order.items if d.get("ksa_supplier") and d.name in quantities]
+	if not lines:
 		return
-	if frappe.db.exists("Purchase Invoice", {"ksa_sales_order": order.name, "docstatus": 1}):
+	waiting = frappe.db.sql_list(
+		f"""select soi.name from `tabSales Order Item` soi
+		where soi.name in %s and not {stock.supplier_goods_in("soi")}""",
+		(tuple(lines),),
+	)
+	if not waiting:
 		return
-	if frappe.get_meta("Purchase Receipt").has_field("ksa_sales_order") and frappe.db.exists(
-		"Purchase Receipt", {"ksa_sales_order": order.name, "docstatus": 1}
-	):
-		return
-	drafts = frappe.get_all(
+	documents = frappe.db.sql_list(
+		"""select distinct poi.parent from `tabPurchase Order Item` poi
+		where poi.sales_order_item in %s and poi.docstatus = 1""",
+		(tuple(waiting),),
+	) + frappe.get_all(
 		"Purchase Invoice", filters={"ksa_sales_order": order.name, "docstatus": 0}, pluck="name"
 	)
-	if drafts:
-		frappe.throw(
-			_(
-				"The items from the supplier are not in stock yet: add the supplier's invoice number to "
-				"Purchase Invoice {0} and submit it, then deliver."
-			).format(", ".join(drafts)),
-			title=_("Waiting for Supplier Invoice"),
-		)
+	frappe.throw(
+		_(
+			"The items from the supplier are not in stock yet ({0}). They come in with the supplier's "
+			"invoice (a Purchase Invoice with Update Stock, e.g. sent through the API) or a Purchase "
+			"Receipt; deliver after that."
+		).format(", ".join(documents) or _("no purchase yet")),
+		title=_("Waiting for Supplier"),
+	)
 
 
 def _submit_delivery(delivery) -> tuple:

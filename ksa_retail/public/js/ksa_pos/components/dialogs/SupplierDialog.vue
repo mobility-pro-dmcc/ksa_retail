@@ -131,7 +131,7 @@ async function confirm() {
 </script>
 
 <template>
-	<ModalDialog :title="creating ? t('newSupplier') : t('supplierTitle')" :hint="creating ? t('newSupplierHint') : t('supplierHint')" :wide="creating" @close="emit('close')">
+	<ModalDialog :title="creating ? t('newSupplier') : t('supplierTitle')" :wide="creating" @close="emit('close')">
 		<template v-if="creating">
 			<div v-if="!supplierFields" class="skeleton skeleton--form" />
 			<form v-else novalidate @submit.prevent="saveSupplier">
@@ -183,7 +183,6 @@ async function confirm() {
 				]"
 				@update:model-value="setMode"
 			/>
-			<span class="field__help">{{ mode === "receipt" ? t("supplierModeReceiptHint") : t("supplierModeInvoiceHint") }}</span>
 		</div>
 		<fieldset class="purchase-rates">
 			<legend class="field__label">{{ t("purchaseRates") }}</legend>
@@ -204,9 +203,6 @@ async function confirm() {
 		<label class="field">
 			<span class="field__label">{{ t("supplierInvoiceNo") }}</span>
 			<input v-model="billNo" class="input" dir="ltr" />
-			<span v-if="session.boot.bill_no_required" class="field__help">{{
-				mode === "receipt" ? t("supplierReceiptInvoiceLater") : t("supplierInvoiceLater")
-			}}</span>
 		</label>
 		</template>
 		<template #actions>

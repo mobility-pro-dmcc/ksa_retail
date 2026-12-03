@@ -94,22 +94,39 @@ def is_stock_item(item_code: str) -> bool:
 	return bool(frappe.get_cached_value("Item", item_code, "is_stock_item"))
 
 
+def supplier_goods_in(alias: str = "soi") -> str:
+	"""SQL condition: the goods of this "from supplier" Sales Order line came in, i.e. a
+	submitted Purchase Receipt, or Purchase Invoice with Update Stock, made from the
+	Purchase Order row linked to the line (or, for orders made before Purchase Orders were
+	used, a submitted one linked to the whole Sales Order)."""
+	legacy = []
+	if frappe.get_meta("Purchase Invoice").has_field("ksa_sales_order"):
+		legacy.append(
+			f"""exists (select 1 from `tabPurchase Invoice` lpinv where lpinv.ksa_sales_order = {alias}.parent
+				and lpinv.docstatus = 1 and lpinv.update_stock = 1)"""
+		)
+	if frappe.get_meta("Purchase Receipt").has_field("ksa_sales_order"):
+		legacy.append(
+			f"""exists (select 1 from `tabPurchase Receipt` lprec where lprec.ksa_sales_order = {alias}.parent
+				and lprec.docstatus = 1)"""
+		)
+	linked = f"""exists (select 1 from `tabPurchase Order Item` gpoi
+			where gpoi.sales_order_item = {alias}.name and gpoi.docstatus = 1 and (
+				exists (select 1 from `tabPurchase Receipt Item` gpri
+					join `tabPurchase Receipt` gpr on gpr.name = gpri.parent
+					where gpri.purchase_order_item = gpoi.name and gpr.docstatus = 1)
+				or exists (select 1 from `tabPurchase Invoice Item` gpii
+					join `tabPurchase Invoice` gpi on gpi.name = gpii.parent
+					where gpii.po_detail = gpoi.name and gpi.docstatus = 1 and gpi.update_stock = 1)))"""
+	return "(" + " or ".join([linked, *legacy]) + ")"
+
+
 def _awaiting_supplier_excluded() -> str:
-	"""Lines bought from a supplier hold stock only once the goods came in: a submitted
-	Purchase Invoice (Update Stock) or Purchase Receipt for the order. Before that the goods
-	are not here and must not block selling what is on hand."""
+	"""Lines bought from a supplier hold stock only once the goods came in. Before that the
+	goods are not here and must not block selling what is on hand."""
 	if not frappe.get_meta("Sales Order Item").has_field("ksa_supplier"):
 		return ""
-	receipt = (
-		"""or exists (select 1 from `tabPurchase Receipt` prec
-				where prec.ksa_sales_order = soi.parent and prec.docstatus = 1)"""
-		if frappe.get_meta("Purchase Receipt").has_field("ksa_sales_order")
-		else ""
-	)
-	return f"""and not (ifnull(soi.ksa_supplier, '') != '' and not (exists (
-				select 1 from `tabPurchase Invoice` pinv
-				where pinv.ksa_sales_order = soi.parent and pinv.docstatus = 1 and pinv.update_stock = 1)
-				{receipt}))"""
+	return f"and not (ifnull(soi.ksa_supplier, '') != '' and not {supplier_goods_in('soi')})"
 
 
 def is_from_supplier(row) -> bool:

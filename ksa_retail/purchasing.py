@@ -1,12 +1,24 @@
-"""Buying with Purchase Invoices that update stock.
+"""Buying: always a Purchase Order first, then the documents made from it by ERPNext.
 
 * `make_purchase_invoice_from_sales_invoice`: a Sales Invoice issued by another site (our
-  supplier) becomes our draft Purchase Invoice: same items, quantities, rates, UOMs and
-  inventory dimension values, Update Stock on, warehouse left empty to be chosen before
-  submitting.
-* `purchase_for_order`: the POS "Order from supplier" lines of a Sales Order, bought into
-  the selling warehouse either with a Purchase Invoice that updates stock, or (the supplier
-  delivers) with a Purchase Receipt plus a Purchase Invoice made from it without stock.
+  supplier) becomes our draft Purchase Invoice (same items, quantities, rates, UOMs and
+  inventory dimension values). Its lines are billed against the supplier's open Purchase
+  Orders when there are some (e.g. made by the POS "Order from supplier"): received lines
+  against their Purchase Receipt (Update Stock off), the others against the order
+  (Update Stock on, the order's warehouse). Lines without an order keep an empty warehouse,
+  chosen before submitting.
+* `make_purchase_order_from_sales_order`: a supplier's Sales Order becomes our Purchase
+  Order (same items through Supplier Part No, quantities, rates; due on its delivery
+  dates). Its name, stored as that Sales Order's Customer's Purchase Order, comes back on
+  the supplier's Sales Invoice, which is then billed against it.
+* `purchase_for_order`: the POS "Order from supplier" lines of a Sales Order: a Purchase
+  Order linked to those lines; with supplier delivery also a Purchase Receipt made from
+  it. When the supplier's invoice number is known, the Purchase Invoice too (from the
+  order with Update Stock on, or from the receipt without); otherwise the supplier's
+  Sales Invoice arrives later through the API above and is billed against the order.
+
+Purchase Order rows carry no inventory dimensions (ERPNext does not add them to orders):
+the values are set on the receipt / invoice rows made from each order row.
 
 The purchase taxes come from this site's Purchase Taxes and Charges Template: the selling
 site's tax accounts do not exist here.
@@ -24,53 +36,55 @@ MONEY_EPSILON = 0.01
 
 
 # --------------------------------------------------------------------------- shared builder
-def build_purchase_invoice(
-	supplier: str,
-	company: str,
-	rows: list[dict],
-	warehouse: str | None = None,
-	bill_no: str | None = None,
-	bill_date=None,
-	currency: str | None = None,
+def build_purchase_order(
+	supplier: str, company: str, rows: list[dict], warehouse: str | None = None, currency: str | None = None
 ):
-	"""An unsaved Purchase Invoice with Update Stock on.
+	"""An unsaved Purchase Order, due today.
 
-	rows: {item_code, qty, rate, uom?, conversion_factor?, dims: {fieldname: value}}.
-	ERPNext fills accounts, UOMs and item defaults; rates, dimension values and the
-	warehouse are then set exactly as given (no warehouse = left empty)."""
+	rows: {item_code, qty, rate, uom?, conversion_factor?, dims?, fields?}; `fields` are set
+	on the order row as given (e.g. sales_order / sales_order_item). No warehouse: ERPNext's
+	item default."""
+	today = nowdate()
+	for row in rows:
+		row["fields"] = {"schedule_date": today, **(row.get("fields") or {})}
 	return _build_purchase(
-		"Purchase Invoice",
+		"Purchase Order",
 		supplier,
 		company,
 		rows,
 		warehouse,
-		{
-			"update_stock": 1,
-			"bill_no": bill_no,
-			"bill_date": getdate(bill_date) if bill_date else (nowdate() if bill_no else None),
-		},
+		{"transaction_date": today, "schedule_date": today},
 		currency,
 	)
 
 
-def build_purchase_receipt(supplier: str, company: str, rows: list[dict], warehouse: str):
-	"""An unsaved Purchase Receipt (the supplier delivered the goods into our warehouse)."""
-	return _build_purchase("Purchase Receipt", supplier, company, rows, warehouse, {})
+def _submit(doc) -> None:
+	doc.insert()
+	doc.submit()
+
+
+def _set_rows_from_order(doc, values_by_order_row: dict, warehouse: str | None) -> None:
+	"""Rows of a Purchase Invoice / Receipt made from a Purchase Order: dimension values of
+	the order row they come from, and the warehouse (none: left empty to be chosen)."""
+	for row in doc.items:
+		values = values_by_order_row.get(row.get("po_detail") or row.get("purchase_order_item")) or {}
+		for fieldname, value in values.items():
+			if value and row.meta.has_field(fieldname):
+				row.set(fieldname, value)
+		row.warehouse = warehouse
+		row.rejected_warehouse = None
+	doc.set_warehouse = warehouse
+	if not warehouse:
+		doc.flags.ksa_keep_warehouse_empty = True  # see keep_warehouse_empty()
 
 
 def _build_purchase(doctype, supplier, company, rows, warehouse, values, currency=None):
 	from ksa_retail.pos.fulfilment import purchase_tax_template, set_purchase_taxes
 
 	doc = frappe.new_doc(doctype)
-	doc.update(
-		{
-			"supplier": supplier,
-			"company": company,
-			"posting_date": nowdate(),
-			"set_warehouse": warehouse,
-			**values,
-		}
-	)
+	doc.update({"supplier": supplier, "company": company, "set_warehouse": warehouse, **values})
+	if doc.meta.has_field("posting_date"):
+		doc.posting_date = nowdate()
 	if currency:
 		doc.currency = currency
 	for row in rows:
@@ -78,6 +92,7 @@ def _build_purchase(doctype, supplier, company, rows, warehouse, values, currenc
 		for key in ("uom", "conversion_factor", "item_name", "description"):
 			if row.get(key):
 				item[key] = row[key]
+		item.update(row.get("fields") or {})
 		doc.append("items", item)
 
 	doc.run_method("set_missing_values")
@@ -91,15 +106,18 @@ def _build_purchase(doctype, supplier, company, rows, warehouse, values, currenc
 				"margin_type": None,
 				"margin_rate_or_amount": 0,
 				"rate": rate,
-				"warehouse": warehouse,
-				"rejected_warehouse": None,
 			}
 		)
+		if row.get("warehouse") or warehouse or doctype != "Purchase Order":
+			item.warehouse = row.get("warehouse") or warehouse  # an order keeps the item's default
+		if item.meta.has_field("rejected_warehouse"):
+			item.rejected_warehouse = None
 		for fieldname, value in (row.get("dims") or {}).items():
 			if value and item.meta.has_field(fieldname):
 				item.set(fieldname, value)
-	doc.set_warehouse = warehouse
-	if not warehouse:
+	if warehouse:
+		doc.set_warehouse = warehouse
+	elif doctype != "Purchase Order":
 		doc.flags.ksa_keep_warehouse_empty = True  # see keep_warehouse_empty()
 	if purchase_tax_template(company):
 		set_purchase_taxes(doc)
@@ -109,12 +127,20 @@ def _build_purchase(doctype, supplier, company, rows, warehouse, values, currenc
 
 def keep_warehouse_empty(doc, method=None):
 	"""Purchase Invoice validate hook: ERPNext refills empty item warehouses from item
-	defaults while validating; a converted invoice keeps them empty until a person picks one."""
+	defaults while validating; a converted invoice keeps them empty until a person picks
+	one. Lines billed against a Purchase Order keep the order's warehouse."""
 	if doc.flags.ksa_keep_warehouse_empty and doc.docstatus == 0:
-		doc.set_warehouse = None
 		for row in doc.items:
-			row.warehouse = None
+			if not row.get("po_detail"):
+				row.warehouse = None
 			row.rejected_warehouse = None
+		doc.set_warehouse = common_warehouse(doc)
+
+
+def common_warehouse(doc) -> str | None:
+	"""The rows' warehouse when they all have the same one (the header shows it)."""
+	warehouses = {row.warehouse for row in doc.items}
+	return warehouses.pop() if len(warehouses) == 1 else None
 
 
 # --------------------------------------------------------------------------- Sales Invoice -> Purchase Invoice
@@ -148,15 +174,28 @@ def make_purchase_invoice_from_sales_invoice(
 	if existing:
 		return _result(frappe.get_doc("Purchase Invoice", existing), source, created=False)
 
-	invoice = build_purchase_invoice(
+	rows = _rows_from(source, supplier)
+	rows, received = _bill_against_open_orders(
+		supplier, company, rows, cstr(source.get("po_no")).strip() or None
+	)
+	invoice = _build_purchase(
+		"Purchase Invoice",
 		supplier,
 		company,
-		_rows_from(source, supplier),
-		warehouse=None,
-		bill_no=bill_no,
-		bill_date=source.get("posting_date"),
-		currency=source.get("currency"),
+		rows,
+		None,
+		{
+			# lines received with a Purchase Receipt already brought the stock in
+			"update_stock": 0 if received else 1,
+			"bill_no": bill_no,
+			"bill_date": getdate(source.get("posting_date")) if source.get("posting_date") else nowdate(),
+		},
+		source.get("currency"),
 	)
+	invoice.set_warehouse = common_warehouse(invoice)
+	orders = {row.get("sales_order") for row in rows if row.get("sales_order")}
+	if len(orders) == 1:
+		invoice.ksa_sales_order = orders.pop()
 	_copy_transaction_discount(source, invoice)
 	invoice.calculate_taxes_and_totals()
 	invoice.remarks = _("Created from Sales Invoice {0} of {1}").format(bill_no, source.get("company") or supplier)
@@ -167,23 +206,246 @@ def make_purchase_invoice_from_sales_invoice(
 	return _result(invoice, source, created=True)
 
 
+# --------------------------------------------------------------------------- Sales Order -> Purchase Order
+@frappe.whitelist(methods=["POST"])
+def make_purchase_order_from_sales_order(
+	doc=None, sales_order=None, supplier: str | None = None, company: str | None = None, submit=0
+) -> dict:
+	"""Create our Purchase Order from a supplier's Sales Order document.
+
+	`doc` (or `sales_order`): the Sales Order as JSON or a dict (e.g. the `data` of
+	GET /api/resource/Sales Order/<name> on the supplier's site). `supplier` / `company`:
+	as for make_purchase_invoice_from_sales_invoice. `submit`: 1 submits the order (only
+	submitted orders are billed by the Sales Invoice API); default: a draft to review.
+
+	Same items (through the Items' Supplier Part No), quantities, rates and UOMs; each row
+	due on the Sales Order's delivery date. The supplier's Sales Order number is kept as the
+	order's Order Confirmation No, so sending the same Sales Order again returns the
+	Purchase Order already made from it. Store the returned name as the Sales Order's
+	Customer's Purchase Order (po_no): ERPNext carries it to the supplier's Sales Invoice,
+	and that invoice is then billed against this order."""
+	source = _source_document(doc if doc is not None else sales_order, "Sales Order")
+	frappe.has_permission("Purchase Order", "create", throw=True)
+	if cint(submit):
+		frappe.has_permission("Purchase Order", "submit", throw=True)
+
+	company = company or _default_company()
+	supplier = supplier or _supplier_for(source.get("company"))
+	reference = cstr(source.get("name")).strip()
+	if not reference:
+		frappe.throw(_("The Sales Order has no name."))
+	tracks_reference = frappe.get_meta("Purchase Order").has_field("order_confirmation_no")
+
+	if tracks_reference:
+		existing = frappe.db.get_value(
+			"Purchase Order",
+			{"supplier": supplier, "order_confirmation_no": reference, "docstatus": ["<", 2], "company": company},
+			"name",
+		)
+		if existing:
+			return _order_result(frappe.get_doc("Purchase Order", existing), source, created=False)
+
+	today = getdate()
+	rows = _rows_from(source, supplier)
+	for row, line in zip(rows, sorted(source["items"], key=lambda r: cint(r.get("idx"))), strict=True):
+		due = line.get("delivery_date") or source.get("delivery_date")
+		due = max(getdate(due), today) if due else today
+		row["fields"] = {"schedule_date": due}
+		row.pop("dims", None)  # Purchase Orders carry no inventory dimensions
+
+	order = build_purchase_order(supplier, company, rows, currency=source.get("currency"))
+	order.schedule_date = min(getdate(r["fields"]["schedule_date"]) for r in rows)
+	if tracks_reference:
+		order.order_confirmation_no = reference
+		order.order_confirmation_date = getdate(source.get("transaction_date")) if source.get("transaction_date") else today
+	_copy_transaction_discount(source, order)
+	order.calculate_taxes_and_totals()
+	if cint(submit):
+		_submit(order)
+	else:
+		order.flags.ignore_mandatory = True  # a draft to review and complete
+		order.insert()
+	return _order_result(order, source, created=True)
+
+
+def _order_result(order, source, created: bool) -> dict:
+	source_total = flt(source.get("rounded_total")) or flt(source.get("grand_total"))
+	total = flt(order.get("rounded_total")) or flt(order.grand_total)
+	return {
+		"name": order.name,
+		"created": created,
+		"docstatus": order.docstatus,
+		"supplier": order.supplier,
+		"order_confirmation_no": order.get("order_confirmation_no"),
+		"grand_total": total,
+		"source_grand_total": source_total,
+		"difference": flt(total - source_total, 2) if source_total else None,
+	}
+
+
 def _source_invoice(raw) -> frappe._dict:
+	source = _source_document(raw, "Sales Invoice")
+	if cint(source.get("is_return")):
+		frappe.throw(_("Return (credit note) Sales Invoices are not converted. Make a Debit Note instead."))
+	return source
+
+
+def _source_document(raw, doctype: str) -> frappe._dict:
+	"""The seller's document (JSON, a dict, or a whole /api/resource response) with items."""
 	if isinstance(raw, str):
 		try:
 			raw = json.loads(raw)
 		except ValueError:
-			frappe.throw(_("The Sales Invoice must be a JSON document."))
+			frappe.throw(_("The {0} must be a JSON document.").format(_(doctype)))
 	if isinstance(raw, dict) and isinstance(raw.get("data"), dict) and not raw.get("items"):
 		raw = raw["data"]  # the whole /api/resource response
 	if not isinstance(raw, dict) or not isinstance(raw.get("items"), list) or not raw["items"]:
-		frappe.throw(_("Send the Sales Invoice document with its items."))
-	if raw.get("doctype") not in (None, "Sales Invoice"):
-		frappe.throw(_("Expected a Sales Invoice, got {0}.").format(raw.get("doctype")))
-	if cint(raw.get("is_return")):
-		frappe.throw(_("Return (credit note) Sales Invoices are not converted. Make a Debit Note instead."))
+		frappe.throw(_("Send the {0} document with its items.").format(_(doctype)))
+	if raw.get("doctype") not in (None, doctype):
+		frappe.throw(_("Expected a {0}, got {1}.").format(_(doctype), raw.get("doctype")))
 	if cint(raw.get("docstatus")) == 2:
-		frappe.throw(_("Sales Invoice {0} is cancelled.").format(raw.get("name")))
+		frappe.throw(_("{0} {1} is cancelled.").format(_(doctype), raw.get("name")))
 	return frappe._dict(raw)
+
+
+def _bill_against_open_orders(
+	supplier: str, company: str, rows: list[dict], po_no: str | None
+) -> tuple[list[dict], bool]:
+	"""Splits the incoming lines over this supplier's open Purchase Order rows (the order the
+	seller recorded as the customer's order first, then the oldest; rows whose Sales Order
+	line has the same dimension values first):
+
+	With Buying Settings "Maintain Same Rate", only order rows at the incoming rate qualify.
+
+	1. received, not yet billed (Purchase Receipt rows): billed against the receipt;
+	2. ordered, not yet received or billed: billed against the order, into its warehouse;
+	3. the rest: a line of its own, as without an order.
+
+	Returns the rows and whether they are received ones. One invoice either brings the stock
+	in or not, so received and not-received lines cannot be mixed."""
+	codes = sorted({r["item_code"] for r in rows})
+	order_rows = frappe.db.sql(
+		"""select poi.name, poi.parent, poi.item_code, poi.stock_qty, poi.warehouse,
+			poi.sales_order, poi.sales_order_item, poi.rate, poi.conversion_factor
+		from `tabPurchase Order Item` poi join `tabPurchase Order` po on po.name = poi.parent
+		where po.supplier = %(supplier)s and po.company = %(company)s and po.docstatus = 1
+			and po.status not in ('Closed', 'On Hold', 'Completed', 'Delivered')
+			and ifnull(poi.delivered_by_supplier, 0) = 0 and poi.item_code in %(codes)s
+		order by (po.name = %(po_no)s) desc, po.transaction_date, po.creation, poi.idx""",
+		{"supplier": supplier, "company": company, "codes": tuple(codes), "po_no": po_no or ""},
+		as_dict=True,
+	)
+	if not order_rows:
+		return rows, False
+	names = tuple(r.name for r in order_rows)
+	# billed so far (drafts included, so a second draft never bills the same quantity)
+	billed_direct = dict(
+		frappe.db.sql(
+			"""select pii.po_detail, sum(pii.stock_qty) from `tabPurchase Invoice Item` pii
+			join `tabPurchase Invoice` pi on pi.name = pii.parent
+			where pi.docstatus < 2 and pii.po_detail in %s and ifnull(pii.pr_detail, '') = ''
+			group by pii.po_detail""",
+			(names,),
+		)
+	)
+	receipts = frappe.db.sql(
+		"""select pri.name, pri.parent, pri.purchase_order_item, pri.stock_qty, pri.warehouse,
+			(select ifnull(sum(pii.stock_qty), 0) from `tabPurchase Invoice Item` pii
+				join `tabPurchase Invoice` pi on pi.name = pii.parent
+				where pi.docstatus < 2 and pii.pr_detail = pri.name) as billed
+		from `tabPurchase Receipt Item` pri join `tabPurchase Receipt` pr on pr.name = pri.parent
+		where pr.docstatus = 1 and pr.is_return = 0 and pri.purchase_order_item in %s
+		order by pr.posting_date, pr.creation, pri.idx""",
+		(names,),
+		as_dict=True,
+	)
+	received_qty: dict[str, float] = {}
+	for pr_row in receipts:
+		received_qty[pr_row.purchase_order_item] = received_qty.get(pr_row.purchase_order_item, 0) + flt(
+			pr_row.stock_qty
+		)
+	dims_of_line = _order_line_dims({r.sales_order_item for r in order_rows if r.sales_order_item})
+
+	# Buying Settings "Maintain Same Rate" (Stop): an order row can only be billed at its rate
+	same_rate = cint(frappe.db.get_single_value("Buying Settings", "maintain_same_rate")) and (
+		frappe.db.get_single_value("Buying Settings", "maintain_same_rate_action") or "Stop"
+	) != "Warn"
+	received_left = {r.name: flt(r.stock_qty) - flt(r.billed) for r in receipts}
+	ordered_left = {
+		r.name: flt(r.stock_qty) - received_qty.get(r.name, 0) - flt(billed_direct.get(r.name)) for r in order_rows
+	}
+	result, kinds = [], set()
+	for row in rows:
+		factor = flt(row.get("conversion_factor")) or 1
+		need = flt(row["qty"]) * factor  # in stock units
+		stock_rate = flt(row["rate"]) / factor
+		dims = row.get("dims") or {}
+		wanted_dims = {k: v for k, v in dims.items() if v}
+		candidates = sorted(
+			(
+				r
+				for r in order_rows
+				if r.item_code == row["item_code"]
+				and not (same_rate and abs(flt(r.rate) / (flt(r.conversion_factor) or 1) - stock_rate) > 0.005)
+			),
+			# the order the seller named first, then rows of the same dimension values (stable: oldest first)
+			key=lambda r: (r.parent != po_no, dims_of_line.get(r.sales_order_item) != wanted_dims),
+		)
+		for order_row in candidates:
+			for pr_row in (p for p in receipts if p.purchase_order_item == order_row.name):
+				take = min(need, received_left[pr_row.name])
+				if take > 1e-9:
+					received_left[pr_row.name] -= take
+					need -= take
+					kinds.add("received")
+					result.append(_linked_row(row, take, stock_rate, order_row, pr_row))
+			take = min(need, ordered_left[order_row.name])
+			if take > 1e-9:
+				ordered_left[order_row.name] -= take
+				need -= take
+				kinds.add("ordered")
+				result.append(_linked_row(row, take, stock_rate, order_row, None))
+		if need > 1e-9:
+			kinds.add("unlinked")
+			unlinked = dict(row)
+			if factor != 1 and need < flt(row["qty"]) * factor - 1e-9:  # part of the line: stock units
+				unlinked.update({"qty": need, "rate": stock_rate, "uom": None, "conversion_factor": None})
+			result.append(unlinked)
+	if "received" in kinds and kinds != {"received"}:
+		frappe.throw(
+			_(
+				"Part of this invoice was already received with a Purchase Receipt and part was not. "
+				"Make the Purchase Invoice for the received goods from the Purchase Receipt in ERPNext."
+			),
+			title=_("Mixed Receipt"),
+		)
+	return result, kinds == {"received"}
+
+
+def _linked_row(row: dict, qty: float, stock_rate: float, order_row, receipt_row) -> dict:
+	fields = {"purchase_order": order_row.parent, "po_detail": order_row.name}
+	if receipt_row:
+		fields.update({"purchase_receipt": receipt_row.parent, "pr_detail": receipt_row.name})
+	return {
+		"item_code": row["item_code"],
+		"qty": qty,
+		"rate": stock_rate,
+		"dims": row.get("dims") or {},
+		"fields": fields,
+		"warehouse": receipt_row.warehouse if receipt_row else order_row.warehouse,
+		"sales_order": order_row.sales_order,
+	}
+
+
+def _order_line_dims(line_names: set) -> dict[str, dict]:
+	"""{Sales Order Item: {dimension: value}} for preferring order rows of the same year."""
+	dims = [d.source for d in dimensions.order_line_dimensions()]
+	if not line_names or not dims:
+		return {}
+	rows = frappe.get_all(
+		"Sales Order Item", filters={"name": ["in", list(line_names)]}, fields=["name", *dims]
+	)
+	return {r.name: {d: r.get(d) for d in dims if r.get(d)} for r in rows}
 
 
 def _rows_from(source, supplier: str) -> list[dict]:
@@ -340,8 +602,19 @@ def _default_company() -> str:
 def _result(invoice, source, created: bool) -> dict:
 	source_total = flt(source.get("rounded_total")) or flt(source.get("grand_total"))
 	total = flt(invoice.get("rounded_total")) or flt(invoice.grand_total)
+	orders = sorted(
+		set(
+			frappe.get_all(
+				"Purchase Invoice Item",
+				filters={"parent": invoice.name, "purchase_order": ["is", "set"]},
+				pluck="purchase_order",
+			)
+		)
+	)
 	return {
 		"name": invoice.name,
+		"purchase_orders": orders,
+		"update_stock": cint(invoice.update_stock),
 		"created": created,
 		"docstatus": invoice.docstatus,
 		"supplier": invoice.supplier,
@@ -390,15 +663,22 @@ def default_purchase_rates(item_codes, supplier: str | None = None) -> dict[str,
 def purchase_for_order(
 	order, bill_no: str | None, rates: dict[str, float], supplier_delivers: bool = False
 ) -> list[tuple]:
-	"""Buys the order's "from supplier" lines into the order's warehouse, per supplier:
+	"""Buys the order's "from supplier" lines into the order's warehouse, per supplier: a
+	Purchase Order linked to those Sales Order lines, submitted, then
 
-	* default: a Purchase Invoice with Update Stock on;
-	* `supplier_delivers`: a Purchase Receipt (stock comes in with it) and a Purchase
-	  Invoice made from that receipt, Update Stock off.
+	* default: a Purchase Invoice made from it, Update Stock on;
+	* `supplier_delivers`: a Purchase Receipt made from it (stock comes in with it) and a
+	  Purchase Invoice made from that receipt, Update Stock off.
 
-	The Purchase Invoice is submitted when the supplier's invoice number is known (or not
-	required); otherwise it is a draft to complete in ERPNext. Without a receipt, the lines
-	can be delivered only once that invoice is submitted."""
+	The Purchase Invoice is made only when the supplier's invoice number is known (or not
+	required); otherwise the order waits for the supplier's Sales Invoice (API) or a
+	Purchase Invoice made in ERPNext. Without a receipt, the lines can be delivered only
+	once a stock-updating Purchase Invoice for them is submitted."""
+	from erpnext.buying.doctype.purchase_order.purchase_order import (
+		make_purchase_invoice,
+		make_purchase_receipt,
+	)
+
 	from ksa_retail.pos.fulfilment import bill_no_required
 
 	by_supplier: dict[str, list] = {}
@@ -407,7 +687,7 @@ def purchase_for_order(
 			by_supplier.setdefault(row.ksa_supplier, []).append(row)
 	if not by_supplier:
 		return []
-	frappe.has_permission("Purchase Invoice", "create", throw=True)
+	frappe.has_permission("Purchase Order", "submit", throw=True)
 	if supplier_delivers:
 		frappe.has_permission("Purchase Receipt", "submit", throw=True)
 	submit = bool(bill_no) or not bill_no_required()
@@ -430,28 +710,41 @@ def purchase_for_order(
 					"qty": flt(line.stock_qty) or flt(line.qty),
 					"rate": rate,
 					"dims": {f: line.get(f) for f in dimension_fields if line.get(f)},
+					"fields": {"sales_order": order.name, "sales_order_item": line.name},
 				}
 			)
 		warehouse = lines[0].warehouse or order.set_warehouse
+		purchase_order = build_purchase_order(supplier, order.company, rows, warehouse)
+		_submit(purchase_order)
+		created.append(("Purchase Order", purchase_order.name))
+		dims_by_row = {o.name: r["dims"] for o, r in zip(purchase_order.items, rows, strict=True)}
+
 		if supplier_delivers:
-			receipt = build_purchase_receipt(supplier, order.company, rows, warehouse)
+			receipt = make_purchase_receipt(purchase_order.name)
+			_set_rows_from_order(receipt, dims_by_row, warehouse)
 			receipt.ksa_sales_order = order.name
+			receipt.posting_date = nowdate()
+			receipt.set_posting_time = 0
 			if bill_no and receipt.meta.has_field("supplier_delivery_note"):
 				receipt.supplier_delivery_note = bill_no
-			receipt.insert()
-			receipt.submit()
+			_submit(receipt)
 			created.append(("Purchase Receipt", receipt.name))
-			invoice = _invoice_from_receipt(receipt.name, bill_no)
+			invoice = _invoice_from_receipt(receipt.name, bill_no) if submit else None
+		elif not submit:
+			invoice = None
 		else:
-			invoice = build_purchase_invoice(supplier, order.company, rows, warehouse=warehouse, bill_no=bill_no)
+			invoice = make_purchase_invoice(purchase_order.name)
+			invoice.update_stock = 1
+			invoice.set_posting_time = 0
+			invoice.posting_date = nowdate()
+			invoice.bill_no = bill_no
+			invoice.bill_date = nowdate() if bill_no else None
+			_set_rows_from_order(invoice, dims_by_row, warehouse)
+		if invoice is None:  # the supplier's invoice comes later (API or ERPNext)
+			continue
 		invoice.ksa_sales_order = order.name
-		if submit:
-			invoice.insert()
-			invoice.submit()
-		else:
-			invoice.flags.ignore_mandatory = True  # the supplier invoice number comes later
-			invoice.insert()
-		created.append(("Purchase Invoice", invoice.name, "created" if submit else "draft"))
+		_submit(invoice)
+		created.append(("Purchase Invoice", invoice.name))
 	return created
 
 

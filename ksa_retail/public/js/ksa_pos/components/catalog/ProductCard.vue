@@ -45,7 +45,7 @@ const dimensionTitle = computed(() => session.dimensionFields.map((field) => ses
 				<MoneyAmount :value="item.rate" />
 				<small>{{ t("priceListRate") }}</small>
 			</span>
-			<span v-if="item.min_rate > 0" class="price-block price-block--floor" :class="{ 'is-warning': belowMinimum }" :title="t('minRateHint')">
+			<span v-if="item.min_rate > 0" class="price-block price-block--floor" :class="{ 'is-warning': belowMinimum }">
 				<MoneyAmount :value="item.min_rate" />
 				<small>{{ m.minRate(formatAmount(item.min_margin)) }}</small>
 			</span>

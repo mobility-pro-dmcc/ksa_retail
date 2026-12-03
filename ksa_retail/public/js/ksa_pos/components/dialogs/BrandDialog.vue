@@ -53,7 +53,7 @@ async function save() {
 </script>
 
 <template>
-	<ModalDialog ref="dialog" :title="t('newBrand')" :hint="t('newBrandHint')" @close="emit('close')">
+	<ModalDialog ref="dialog" :title="t('newBrand')" @close="emit('close')">
 		<div v-if="!fields" class="skeleton skeleton--form" />
 		<form v-else novalidate @submit.prevent="save">
 			<QuickEntryFields :fields="fields" :values="values" :errors="errors" autofocus="brand" />

@@ -21,7 +21,7 @@ async function confirm() {
 </script>
 
 <template>
-	<ModalDialog :title="t('billSupplierTitle')" :hint="t('billSupplierHint')" @close="emit('close')">
+	<ModalDialog :title="t('billSupplierTitle')" @close="emit('close')">
 		<label class="field" :class="{ 'has-error': invalid }">
 			<span class="field__label">{{ t("supplierInvoiceNo") }}<span v-if="session.boot.bill_no_required" class="field__required" aria-hidden="true">*</span></span>
 			<input v-model="billNo" class="input" dir="ltr" data-autofocus @keydown.enter="confirm" />

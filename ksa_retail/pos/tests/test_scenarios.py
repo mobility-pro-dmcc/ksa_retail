@@ -566,7 +566,13 @@ class TestPosScenarios(unittest.TestCase):
 			deliver=1,
 			drop_ship={"supplier": self.supplier, "bill_no": "SUP-100", "rates": {"T-MIC": 270}},
 		)
-		self.assertEqual(doctypes(result), ["Sales Order", "Purchase Invoice", "Delivery Note"])
+		self.assertEqual(doctypes(result), ["Sales Order", "Purchase Order", "Purchase Invoice", "Delivery Note"])
+		purchase_order = frappe.get_doc("Purchase Order", first(result, "Purchase Order"))
+		mic_line = line_of(result["order"], "T-MIC")
+		self.assertEqual(
+			(purchase_order.docstatus, purchase_order.items[0].sales_order, purchase_order.items[0].sales_order_item),
+			(1, result["order"]["name"], mic_line["so_detail"]),
+		)
 		self.assertEqual(result["order"]["status"]["delivery"], "done")
 		purchase = frappe.get_doc("Purchase Invoice", first(result, "Purchase Invoice"))
 		self.assertEqual(
@@ -576,28 +582,49 @@ class TestPosScenarios(unittest.TestCase):
 		self.assertEqual(len(purchase.items), 1)
 		row = purchase.items[0]
 		self.assertEqual((row.item_code, row.qty, row.rate), ("T-MIC", 40, 270))
+		self.assertEqual(row.purchase_order, purchase_order.name, "invoice made from the order")
 		self.assertEqual((row.warehouse, row.production_year), (self.warehouse, "2025"))
 		self.assertTrue(frappe.db.exists("Stock Ledger Entry", {"voucher_no": purchase.name, "is_cancelled": 0}))
 		mic = line_of(result["order"], "T-MIC")
 		self.assertEqual((mic["from_supplier"], mic["drop_ship"], mic["supplier"]), (1, 0, self.supplier))
 		self.assertEqual(result["order"]["documents"]["Purchase Invoice"][0]["name"], purchase.name)
 
-		# no supplier invoice number yet: a draft that holds no stock until it is submitted
+		# no supplier invoice number yet: only the Purchase Order; it holds no stock on hand
 		before = stock.get_stock(["T-MIC"], self.warehouse)["T-MIC"][self.bucket_key("2024")]["available"]
 		later = self.sale(
 			[{"item_code": "T-MIC", "qty": 50, "dims": {"production_year": "2024"}, "drop_ship": 1}],
 			drop_ship={"supplier": self.supplier, "rates": {"T-MIC": 255}},
 		)
-		self.assertEqual([d["action"] for d in later["documents"]], ["created", "draft"])
-		draft = frappe.get_doc("Purchase Invoice", first(later, "Purchase Invoice"))
-		self.assertEqual((draft.docstatus, draft.update_stock, draft.ksa_sales_order), (0, 1, later["order"]["name"]))
+		self.assertEqual(doctypes(later), ["Sales Order", "Purchase Order"])
+		waiting_order = first(later, "Purchase Order")
 		after = stock.get_stock(["T-MIC"], self.warehouse)["T-MIC"][self.bucket_key("2024")]["available"]
-		self.assertAlmostEqual(before, after, msg="a draft purchase does not hold back stock on hand")
+		self.assertAlmostEqual(before, after, msg="an order not yet received does not hold back stock on hand")
 		self.assertFails(
-			lambda: sales.deliver_order(client_ref=ref(), sales_order=later["order"]["name"]), draft.name
+			lambda: sales.deliver_order(client_ref=ref(), sales_order=later["order"]["name"]), waiting_order
 		)
-		draft.bill_no = "SUP-101"
-		draft.submit()
+
+		# the supplier's Sales Invoice arrives through the API: billed against that order
+		from ksa_retail.purchasing import make_purchase_invoice_from_sales_invoice as convert
+
+		made = convert(
+			doc={
+				"name": "SUP-SI-101",
+				"company": "Supplier Co",
+				"posting_date": nowdate(),
+				"po_no": waiting_order,
+				"items": [{"idx": 1, "item_code": "T-MIC", "qty": 50, "rate": 255, "production_year": "2024"}],
+			},
+			supplier=self.supplier,
+		)
+		self.assertEqual((made["purchase_orders"], made["update_stock"]), ([waiting_order], 1))
+		invoice = frappe.get_doc("Purchase Invoice", made["name"])
+		row = invoice.items[0]
+		self.assertEqual((row.purchase_order, row.qty, row.production_year), (waiting_order, 50, "2024"))
+		self.assertEqual(row.warehouse, self.warehouse, "the order's warehouse")
+		self.assertEqual(invoice.ksa_sales_order, later["order"]["name"])
+		self.assertEqual(invoice.set_warehouse, self.warehouse)
+		invoice.submit()
+		self.assertEqual(frappe.db.get_value("Purchase Order", waiting_order, "per_billed"), 100)
 		delivered = sales.deliver_order(client_ref=ref(), sales_order=later["order"]["name"])
 		self.assertEqual(delivered["order"]["status"]["delivery"], "done")
 
@@ -663,15 +690,17 @@ class TestPosScenarios(unittest.TestCase):
 		self.assertTrue(later["order"]["supplier_unbilled"])
 
 	def test_62_supplier_delivers_with_purchase_receipt(self):
-		"""Supplier delivers: a Purchase Receipt brings the stock in, the Purchase Invoice is
-		made from it without stock; delivery does not wait for the supplier's invoice."""
+		"""Supplier delivery: Purchase Order, then a Purchase Receipt made from it brings the
+		stock in; delivery does not wait for the supplier's invoice, which is billed against
+		the receipt (Update Stock off) when it arrives."""
 		line = {"item_code": "T-MIC", "qty": 12, "dims": {"production_year": "2025"}, "drop_ship": 1}
 		result = self.sale(
 			[line],
 			deliver=1,
 			drop_ship={"supplier": self.supplier, "rates": {"T-MIC": 262}, "supplier_delivers": 1},
 		)
-		self.assertEqual(doctypes(result), ["Sales Order", "Purchase Receipt", "Purchase Invoice", "Delivery Note"])
+		self.assertEqual(doctypes(result), ["Sales Order", "Purchase Order", "Purchase Receipt", "Delivery Note"])
+		purchase_order = first(result, "Purchase Order")
 		self.assertEqual(result["order"]["status"]["delivery"], "done")
 		receipt = frappe.get_doc("Purchase Receipt", first(result, "Purchase Receipt"))
 		self.assertEqual((receipt.docstatus, receipt.ksa_sales_order), (1, result["order"]["name"]))
@@ -679,18 +708,36 @@ class TestPosScenarios(unittest.TestCase):
 			(receipt.items[0].qty, receipt.items[0].rate, receipt.items[0].production_year, receipt.items[0].warehouse),
 			(12, 262, "2025", self.warehouse),
 		)
-		invoice = frappe.get_doc("Purchase Invoice", first(result, "Purchase Invoice"))
-		self.assertEqual((invoice.docstatus, invoice.update_stock), (0, 0), "draft: no supplier invoice number yet")
-		self.assertEqual(invoice.items[0].purchase_receipt, receipt.name)
-		self.assertFalse(frappe.db.exists("Stock Ledger Entry", {"voucher_no": invoice.name}))
+		self.assertEqual(receipt.items[0].purchase_order, purchase_order, "receipt made from the order")
+		self.assertFalse(
+			[d for d in result["documents"] if d["doctype"] == "Purchase Invoice"], "invoice comes later"
+		)
 		self.assertEqual(
 			[d["name"] for d in result["order"]["documents"]["Purchase Receipt"]], [receipt.name]
 		)
+
+		# the supplier's Sales Invoice arrives through the API: billed against the receipt
+		from ksa_retail.purchasing import make_purchase_invoice_from_sales_invoice as convert
+
+		made = convert(
+			doc={
+				"name": "SUP-SI-201",
+				"company": "Supplier Co",
+				"items": [{"idx": 1, "item_code": "T-MIC", "qty": 12, "rate": 262, "production_year": "2025"}],
+			},
+			supplier=self.supplier,
+		)
+		self.assertEqual(made["update_stock"], 0, "the receipt already brought the stock in")
+		invoice = frappe.get_doc("Purchase Invoice", made["name"])
+		self.assertEqual((invoice.items[0].purchase_receipt, invoice.items[0].purchase_order), (receipt.name, purchase_order))
+		invoice.submit()
+		self.assertFalse(frappe.db.exists("Stock Ledger Entry", {"voucher_no": invoice.name}))
 
 		billed = self.sale(
 			[{**line, "qty": 2}],
 			drop_ship={"supplier": self.supplier, "bill_no": "SUP-200", "rates": {"T-MIC": 262}, "supplier_delivers": 1},
 		)
+		self.assertEqual(doctypes(billed), ["Sales Order", "Purchase Order", "Purchase Receipt", "Purchase Invoice"])
 		invoice = frappe.get_doc("Purchase Invoice", first(billed, "Purchase Invoice"))
 		self.assertEqual((invoice.docstatus, invoice.update_stock, invoice.bill_no), (1, 0, "SUP-200"))
 
@@ -1028,6 +1075,51 @@ class TestPosScenarios(unittest.TestCase):
 		self.assertLess(entry.unallocated_amount, 0.01)
 
 	# ------------------------------------------------------------------ order list
+	def test_94b_sales_order_from_another_site_to_purchase_order(self):
+		from frappe.utils import add_days
+
+		from ksa_retail.purchasing import make_purchase_invoice_from_sales_invoice as convert_invoice
+		from ksa_retail.purchasing import make_purchase_order_from_sales_order as convert_order
+
+		due = add_days(nowdate(), 5)
+		source = {
+			"doctype": "Sales Order",
+			"name": "SUP-SO-1",
+			"company": "Supplier Co",
+			"transaction_date": nowdate(),
+			"delivery_date": due,
+			"grand_total": round((6 * 250 + 10 * 3) * 1.15, 2),
+			"items": [
+				{"idx": 1, "item_code": "T-MIC", "qty": 6, "rate": 250, "delivery_date": due},
+				{"idx": 2, "item_code": "T-VAL", "qty": 10, "rate": 3},
+			],
+		}
+		made = convert_order(doc=json.dumps({"data": source}), supplier=self.supplier)
+		self.assertEqual((made["created"], made["docstatus"], made["order_confirmation_no"]), (True, 0, "SUP-SO-1"))
+		self.assertAlmostEqual(made["difference"], 0, delta=0.01)
+		order = frappe.get_doc("Purchase Order", made["name"])
+		self.assertEqual(
+			[(r.item_code, r.qty, r.rate, str(r.schedule_date)) for r in order.items],
+			[("T-MIC", 6, 250, str(due)), ("T-VAL", 10, 3, str(due))],
+		)
+		self.assertEqual(convert_order(doc=source, supplier=self.supplier)["name"], made["name"])
+		self.assertFails(lambda: convert_order(doc={**source, "doctype": "Quotation"}, supplier=self.supplier), "expected")
+
+		submitted = convert_order(doc={**source, "name": "SUP-SO-2"}, supplier=self.supplier, submit=1)
+		self.assertEqual(submitted["docstatus"], 1)
+
+		# the supplier's Sales Invoice carries our order as the customer's purchase order
+		billed = convert_invoice(
+			doc={
+				"name": "SUP-SI-SO-2",
+				"company": "Supplier Co",
+				"po_no": submitted["name"],
+				"items": [{"idx": 1, "item_code": "T-MIC", "qty": 6, "rate": 250, "production_year": "2025"}],
+			},
+			supplier=self.supplier,
+		)
+		self.assertEqual((billed["purchase_orders"], billed["update_stock"]), ([submitted["name"]], 1))
+
 	def test_95_order_list_and_filter(self):
 		every = orders.list_orders(self.customer)
 		incomplete = [o["name"] for o in orders.list_orders(self.customer, only_incomplete=1)]
@@ -1318,6 +1410,7 @@ class TestPosScenarios(unittest.TestCase):
 
 		made = convert(doc=payload)
 		self.assertTrue(made["created"])
+		self.assertEqual(made["purchase_orders"], [], "no open order of this supplier: a plain invoice")
 		self.assertAlmostEqual(made["difference"], 0, delta=0.01, msg="same VAT rate on both sides")
 		invoice = frappe.get_doc("Purchase Invoice", made["name"])
 		self.assertEqual(

@@ -74,7 +74,7 @@ async function save() {
 </script>
 
 <template>
-	<ModalDialog ref="dialog" :title="t('newItem')" :hint="t('newItemHint')" wide @close="emit('close')">
+	<ModalDialog ref="dialog" :title="t('newItem')" wide @close="emit('close')">
 		<div v-if="!fields" class="skeleton skeleton--form" />
 		<form v-else class="form-grid" novalidate @submit.prevent="save">
 			<template v-for="field in fields" :key="field.fieldname">

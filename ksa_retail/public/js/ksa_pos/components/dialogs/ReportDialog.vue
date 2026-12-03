@@ -48,7 +48,7 @@ onMounted(() => void load());
 </script>
 
 <template>
-	<ModalDialog :title="t('salesReport')" :hint="t('salesReportHint')" wide @close="emit('close')">
+	<ModalDialog :title="t('salesReport')" wide @close="emit('close')">
 		<div class="report-filters">
 			<label class="field">
 				<span class="field__label">{{ t("fromDate") }}</span>

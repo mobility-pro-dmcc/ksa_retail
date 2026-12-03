@@ -23,6 +23,24 @@ const dialog = ref<InstanceType<typeof ModalDialog> | null>(null);
 const values = reactive<Record<string, string | number>>({});
 const errors = reactive<Record<string, boolean>>({});
 const saving = ref(false);
+/** files attached to the customer once it is saved */
+const files = ref<File[]>([]);
+const fileInput = ref<HTMLInputElement | null>(null);
+
+function addFiles(event: Event) {
+	const input = event.target as HTMLInputElement;
+	const known = new Set(files.value.map((f) => `${f.name}:${f.size}`));
+	files.value = [...files.value, ...Array.from(input.files ?? []).filter((f) => !known.has(`${f.name}:${f.size}`))];
+	input.value = "";
+}
+
+function removeFile(index: number) {
+	files.value = files.value.filter((_file, i) => i !== index);
+}
+
+function fileSize(bytes: number): string {
+	return bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
 const fullFormUrl = computed(() => `${session.boot.desk_url.replace(/\/$/, "")}/customer/new`);
 
 onMounted(async () => {
@@ -43,7 +61,7 @@ async function save() {
 	if (!result.valid) return;
 	saving.value = true;
 	try {
-		await customer.register(result.payload);
+		await customer.register(result.payload, files.value);
 		emit("close");
 	} catch (error) {
 		ui.reportError(error);
@@ -54,10 +72,27 @@ async function save() {
 </script>
 
 <template>
-	<ModalDialog ref="dialog" :title="t('registerTitle')" :hint="t('registerHint')" wide @close="emit('close')">
+	<ModalDialog ref="dialog" :title="t('registerTitle')" wide @close="emit('close')">
 		<div v-if="!fields" class="skeleton skeleton--form" />
 		<form v-else novalidate @submit.prevent="save">
 			<QuickEntryFields :fields="fields" :values="values" :errors="errors" autofocus="customer_name" />
+			<fieldset class="quick-entry__section attachments">
+				<legend class="quick-entry__title">{{ t("attachments") }}</legend>
+				<ul v-if="files.length" class="attachments__list">
+					<li v-for="(file, index) in files" :key="`${file.name}:${file.size}`" class="attachments__file">
+						<AppIcon name="link" :size="15" />
+						<span class="attachments__name">{{ file.name }}</span>
+						<small class="data">{{ fileSize(file.size) }}</small>
+						<button type="button" class="icon-button icon-button--danger" :aria-label="`${t('remove')} ${file.name}`" @click="removeFile(index)">
+							<AppIcon name="trash" :size="15" />
+						</button>
+					</li>
+				</ul>
+				<input ref="fileInput" type="file" multiple hidden @change="addFiles" />
+				<button type="button" class="button button--quiet" @click="fileInput?.click()">
+					<AppIcon name="plus" />{{ files.length ? t("attachMore") : t("attachFiles") }}
+				</button>
+			</fieldset>
 			<button type="submit" hidden />
 		</form>
 		<template #actions>

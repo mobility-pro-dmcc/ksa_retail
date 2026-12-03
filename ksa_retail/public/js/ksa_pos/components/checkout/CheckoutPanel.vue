@@ -47,12 +47,10 @@ function closeOrder() {
 
 		<div v-if="sale.editing" class="edit-banner">
 			<AppIcon name="edit" />
-			<span>{{ t("editHint") }}</span>
 			<button type="button" class="link-button" @click="sale.cancelEdit()">{{ t("discardChanges") }}</button>
 		</div>
 		<template v-else>
 			<OperationBar />
-			<p v-if="!order" class="checkout__hint"><AppIcon name="info" :size="15" />{{ sale.lines.length ? t("hintNewSale") : t("hintEmptySale") }}</p>
 		</template>
 
 		<div class="checkout__body">
@@ -82,7 +80,7 @@ function closeOrder() {
 						:below="isBelowMinimum(quotedLine(index))"
 					/>
 				</div>
-				<EmptyState v-else icon="box" :title="t('emptyCartTitle')" :hint="t('emptyCartHint')">
+				<EmptyState v-else icon="box" :title="t('emptyCartTitle')">
 					<button type="button" class="link-button" @click="ui.tab = 'products'">{{ t("browseProducts") }}<AppIcon name="chevron" :size="14" class="icon--forward" /></button>
 				</EmptyState>
 			</section>

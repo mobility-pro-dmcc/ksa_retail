@@ -1,5 +1,5 @@
 /** Typed access to every POS endpoint. Nothing else in the app knows method paths. */
-import { call, type CallOptions } from "./http";
+import { call, uploadFile, type CallOptions } from "./http";
 import type {
 	CatalogItem,
 	CreditLink,
@@ -106,4 +106,9 @@ export const reportsApi = {
 			to_date: args.to_date,
 			mine: String(args.mine),
 		}).toString()}`,
+};
+
+export const filesApi = {
+	/** a private file attached to the document */
+	attach: (file: File, doctype: string, docname: string) => uploadFile(file, { doctype, docname, is_private: "1" }),
 };

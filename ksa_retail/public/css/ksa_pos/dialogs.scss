@@ -452,3 +452,49 @@
 .supplier-search .search-field {
 	flex: 1 1 220px;
 }
+
+/* ---------- customer attachments */
+.attachments {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: var(--space-2);
+}
+
+.attachments__list {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-1);
+	inline-size: 100%;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.attachments__file {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	padding: var(--space-1) var(--space-2);
+	border: 1px solid var(--line);
+	border-radius: var(--radius-s);
+	font-size: var(--text-s);
+}
+
+.attachments__name {
+	flex: 1;
+	min-inline-size: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.attachments__file small {
+	color: var(--ink-faint);
+}
+
+.quick-entry + .attachments {
+	margin-block-start: var(--space-5);
+	padding-block-start: var(--space-4);
+	border-block-start: 1px solid var(--line);
+}

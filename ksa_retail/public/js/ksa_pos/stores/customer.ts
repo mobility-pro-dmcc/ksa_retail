@@ -1,7 +1,8 @@
 /** The customer being served and the customer search. */
 import { defineStore } from "pinia";
 import { ref } from "vue";
-import { customerApi } from "../api/endpoints";
+import { customerApi, filesApi } from "../api/endpoints";
+import { ApiError } from "../api/http";
 import { createLatest, debounce } from "../composables/latest";
 import { formatAmount } from "../domain/money";
 import { messages } from "../i18n/messages";
@@ -73,10 +74,25 @@ export const useCustomerStore = defineStore("customer", () => {
 		if (!selected.value || selected.value.name === summary.name) selected.value = summary;
 	}
 
-	async function register(values: Record<string, string | number>): Promise<void> {
+	/** Creates the customer, then attaches the files to it (one upload each). A failed upload
+	 * does not undo the customer: the message names the files to attach in ERPNext. */
+	async function register(values: Record<string, string | number>, files: File[] = []): Promise<void> {
+		const text = messages[useSessionStore().lang];
+		const ui = useUiStore();
 		const summary = await customerApi.register(values);
 		await select(summary.name, summary);
-		useUiStore().notify(messages[useSessionStore().lang].customerCreated(summary.name));
+		const failed: string[] = [];
+		for (const file of files) {
+			try {
+				await filesApi.attach(file, "Customer", summary.name);
+			} catch (error) {
+				const reason = error instanceof ApiError && error.message ? `: ${error.message}` : "";
+				failed.push(`${file.name}${reason}`);
+			}
+		}
+		const attached = files.length - failed.length;
+		ui.notify(text.customerCreated(summary.name), "success", attached ? [text.filesAttached(attached)] : []);
+		if (failed.length) ui.notify(text.filesNotAttached, "error", failed);
 	}
 
 	async function applyCredit(): Promise<void> {

@@ -43,7 +43,7 @@ async function confirm() {
 </script>
 
 <template>
-	<ModalDialog :title="t('returnTitle')" :hint="t('returnHint')" @close="emit('close')">
+	<ModalDialog :title="t('returnTitle')" @close="emit('close')">
 		<ul class="dialog-lines">
 			<li v-for="line in lines" :key="line.so_detail" class="dialog-line">
 				<span class="dialog-line__info">

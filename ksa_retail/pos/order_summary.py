@@ -421,7 +421,7 @@ def _linked_documents(order) -> dict:
 	purchase_orders = frappe.db.sql(
 		"""select distinct po.name, po.status, po.supplier, po.creation, po.per_billed
 		from `tabPurchase Order` po join `tabPurchase Order Item` poi on poi.parent = po.name
-		where poi.sales_order = %s and po.docstatus = 1 and poi.delivered_by_supplier = 1
+		where poi.sales_order = %s and po.docstatus = 1
 		order by po.creation""",
 		order.name,
 		as_dict=True,

@@ -13,15 +13,15 @@ const { t, m } = useI18n();
 const copy = computed(() => {
 	switch (sale.intent) {
 		case "items":
-			return { label: t("submitItems"), hint: t("submitItemsHint") };
+			return { label: t("submitItems") };
 		case "both":
-			return { label: t("submitBoth"), hint: t("submitBothHint") };
+			return { label: t("submitBoth") };
 		case "pay":
-			return { label: t("submitPay"), hint: sale.viewingOrder ? t("submitPayOrderHint") : t("submitPayAdvanceHint") };
+			return { label: t("submitPay") };
 		case "save":
-			return { label: t("submitSave"), hint: t("submitSaveHint") };
+			return { label: t("submitSave") };
 		default:
-			return { label: t("submitNone"), hint: "" };
+			return { label: t("submitNone") };
 	}
 });
 const creating = computed(() => sale.intent === "items" || sale.intent === "both" || sale.intent === "save");
@@ -48,7 +48,6 @@ const disabled = computed(
 		<button type="button" class="submit-button" :class="{ 'is-busy': sale.busy === 'submit' }" :disabled="disabled" @click="sale.submit()">
 			<AppIcon v-if="sale.intent !== 'none'" name="done" :size="20" />
 			<span class="submit-button__label">{{ copy.label }}</span>
-			<small v-if="copy.hint" class="submit-button__hint">{{ copy.hint }}</small>
 		</button>
 	</div>
 </template>

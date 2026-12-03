@@ -69,6 +69,40 @@ export async function call<T>(method: string, args: Record<string, unknown> = {}
 	throw toApiError(response.status, payload);
 }
 
+export interface UploadedFile {
+	name: string;
+	file_name: string;
+	file_url: string;
+}
+
+/** Frappe's own upload (/api/method/upload_file): permissions, size and type limits apply. */
+export async function uploadFile(file: File, fields: Record<string, string>, options: CallOptions = {}): Promise<UploadedFile> {
+	const body = new FormData();
+	body.append("file", file, file.name);
+	for (const [key, value] of Object.entries(fields)) body.append(key, value);
+	let response: Response;
+	try {
+		response = await fetch("/api/method/upload_file", {
+			method: "POST",
+			credentials: "same-origin",
+			headers: { Accept: "application/json", "X-Frappe-CSRF-Token": csrfToken },
+			body,
+			signal: options.signal,
+		});
+	} catch (error) {
+		if (error instanceof DOMException && error.name === "AbortError") throw new ApiError("aborted", "aborted");
+		throw new ApiError("network", "");
+	}
+	let payload: FrappeResponse<UploadedFile> = {};
+	try {
+		payload = (await response.json()) as FrappeResponse<UploadedFile>;
+	} catch {
+		payload = {};
+	}
+	if (response.ok && !payload.exc && payload.message) return payload.message;
+	throw toApiError(response.status, payload);
+}
+
 function toApiError<T>(status: number, payload: FrappeResponse<T>): ApiError {
 	const type = payload.exc_type ?? "";
 	const { message, title } = serverMessage(payload);

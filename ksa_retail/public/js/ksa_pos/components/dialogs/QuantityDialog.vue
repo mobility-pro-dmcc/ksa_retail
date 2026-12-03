@@ -38,7 +38,6 @@ async function confirm() {
 <template>
 	<ModalDialog
 		:title="mode === 'deliver' ? (supplier ? t('supplierTitle') : t('deliverTitle')) : t('invoiceTitle')"
-		:hint="supplier ? t('supplierHint') : mode === 'invoice' ? t('invoiceHint') : undefined"
 		@close="emit('close')"
 	>
 		<ul class="dialog-lines">
@@ -61,7 +60,7 @@ async function confirm() {
 			</li>
 		</ul>
 		<label v-if="showBillNo" class="field">
-			<span class="field__label">{{ t("supplierInvoiceNo") }}<span v-if="session.boot.bill_no_required" class="field__optional">· {{ t("supplierInvoiceLater") }}</span></span>
+			<span class="field__label">{{ t("supplierInvoiceNo") }}</span>
 			<input v-model="billNo" class="input" dir="ltr" />
 		</label>
 		<template #actions>
