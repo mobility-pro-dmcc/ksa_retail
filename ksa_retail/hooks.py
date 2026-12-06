@@ -31,6 +31,16 @@ doc_events = {
 	},
 	# a new / changed Inventory Dimension gets its field on Sales Order lines too
 	"Inventory Dimension": {"on_update": "ksa_retail.setup.install.on_inventory_dimension_update"},
+	# ZATCA Phase 2 national address (building number, street, district, additional number)
+	"Address": {"before_validate": "ksa_retail.zatca_address.address_before_validate"},
+	"Customer": {
+		"validate": "ksa_retail.zatca_address.party_validate",
+		"on_update": "ksa_retail.zatca_address.party_on_update",
+	},
+	"Supplier": {
+		"validate": "ksa_retail.zatca_address.party_validate",
+		"on_update": "ksa_retail.zatca_address.party_on_update",
+	},
 }
 
 # POS custom fields come from patches/v1_0/add_pos_custom_fields.py.
@@ -42,7 +52,8 @@ after_install = "ksa_retail.setup.install.after_install"
 
 # include js, css files in header of desk.html
 # app_include_css = "/assets/ksa_retail/css/ksa_retail.css"
-# app_include_js = "/assets/ksa_retail/js/ksa_retail.js"
+# Customer / Supplier quick entry in Desk: ZATCA national address parts
+app_include_js = ["/assets/ksa_retail/js/zatca_quick_entry.js"]
 
 # include js, css files in header of web template
 # web_include_css = "/assets/ksa_retail/css/ksa_retail.css"

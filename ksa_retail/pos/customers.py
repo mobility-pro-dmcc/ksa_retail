@@ -4,6 +4,8 @@ import frappe
 from frappe import _
 from frappe.utils import cint, cstr, flt
 
+from ksa_retail import zatca_address
+from ksa_retail.zatca_address import COMPANY_ONLY, INDIVIDUAL_ONLY, NOT_INDIVIDUAL
 from ksa_retail.pos.context import get_context
 
 SEARCH_LIMIT = 20
@@ -15,7 +17,6 @@ SKIPPED_FORM_FIELD_TYPES = {
 	"Fold", "Heading", "Signature", "Geolocation", "Text Editor", "Code", "HTML Editor",
 	"Markdown Editor", "JSON", "Read Only",
 }  # fmt: skip
-COMPANY_ONLY = "eval:doc.customer_type=='Company'"
 # ERPNext's Customer quick entry (contact_address_quick_entry.js) adds these after the
 # Customer's own fields; on insert, Customer creates the primary contact and address from them.
 QUICK_ENTRY_EXTRAS = [
@@ -25,15 +26,27 @@ QUICK_ENTRY_EXTRAS = [
 	{"fieldtype": "Column Break"},
 	{"fieldname": "email_id", "label": "Email Id", "fieldtype": "Data", "options": "Email"},
 	{"fieldname": "mobile_no", "label": "Mobile Number", "fieldtype": "Data", "options": "Phone"},
+	# the ZATCA Phase 2 national address (ksa_retail.zatca_address builds the address lines)
+	# an individual: one address line (its city is the territory)
 	{"fieldtype": "Section Break", "label": "Primary Address Details"},
-	{"fieldname": "address_line1", "label": "Address Line 1", "fieldtype": "Data"},
-	{"fieldname": "address_line2", "label": "Address Line 2", "fieldtype": "Data"},
-	{"fieldname": "pincode", "label": "ZIP Code", "fieldtype": "Data"},
+	{"fieldname": "address_line1", "label": "Address", "fieldtype": "Data",
+	 "depends_on": INDIVIDUAL_ONLY, "mandatory_depends_on": INDIVIDUAL_ONLY},
+	{"fieldname": "custom_street", "label": "Street", "fieldtype": "Data",
+	 "depends_on": NOT_INDIVIDUAL, "mandatory_depends_on": COMPANY_ONLY},
+	{"fieldname": "custom_building_number", "label": "Building Number", "fieldtype": "Data",
+	 "depends_on": NOT_INDIVIDUAL, "mandatory_depends_on": COMPANY_ONLY},
+	{"fieldname": "custom_additional_number", "label": "Additional Number", "fieldtype": "Data",
+	 "depends_on": NOT_INDIVIDUAL},
+	{"fieldname": "custom_area", "label": "Area/District", "fieldtype": "Data",
+	 "depends_on": NOT_INDIVIDUAL, "mandatory_depends_on": COMPANY_ONLY},
 	{"fieldtype": "Column Break"},
-	{"fieldname": "city", "label": "City", "fieldtype": "Data"},
-	{"fieldname": "state", "label": "State/Province", "fieldtype": "Data"},
-	{"fieldname": "country", "label": "Country", "fieldtype": "Link", "options": "Country"},
-]
+	{"fieldname": "city", "label": "City", "fieldtype": "Data",
+	 "depends_on": NOT_INDIVIDUAL, "mandatory_depends_on": COMPANY_ONLY},
+	{"fieldname": "pincode", "label": "Postal Code", "fieldtype": "Data",
+	 "depends_on": NOT_INDIVIDUAL, "mandatory_depends_on": COMPANY_ONLY},
+	{"fieldname": "country", "label": "Country", "fieldtype": "Link", "options": "Country",
+	 "depends_on": NOT_INDIVIDUAL},
+]  # fmt: skip
 
 
 def search(query: str = "", limit: int = SEARCH_LIMIT) -> list[dict]:
@@ -209,10 +222,18 @@ def register(values: dict) -> dict:
 def insert_quick_entry(doctype: str, values: dict, allowed: set[str]):
 	"""Inserts the document from the quick-entry values; ERPNext creates the primary contact
 	and address from the contact / address fields."""
-	clean = {k: v for k, v in (values or {}).items() if k in allowed and v not in (None, "")}
+	clean = {k: (cstr(v).strip() if isinstance(v, str) else v) for k, v in (values or {}).items()}
+	clean = {k: v for k, v in clean.items() if k in allowed and v not in (None, "")}
 	if clean.get("mobile_no"):
 		clean["mobile_no"] = cstr(clean["mobile_no"]).replace(" ", "")
-	if clean.get("address_line1") and not clean.get("city"):
+	zatca_address.require_address(doctype, clean)
+	zatca_address.validate_formats(clean)
+	city_from_territory = clean.get("territory") and not frappe.get_cached_value(
+		"Territory", clean["territory"], "is_group"
+	)
+	if (clean.get("address_line1") or zatca_address.has_parts(clean)) and not (
+		clean.get("city") or city_from_territory
+	):
 		frappe.throw(_("City is required when an address is entered."))
 	doc = frappe.get_doc({"doctype": doctype, **clean})
 	doc.insert()
@@ -229,6 +250,7 @@ def form_field(df, defaults: dict, choices_limit: int = LINK_CHOICES_LIMIT) -> d
 		"options": df.options,
 		"default": defaults.get(df.fieldname) or df.default,
 		"depends_on": df.depends_on or None,
+		"mandatory_depends_on": df.get("mandatory_depends_on") or None,
 	}
 	if df.fieldtype in LAYOUT_TYPES:
 		return field

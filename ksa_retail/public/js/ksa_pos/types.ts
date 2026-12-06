@@ -88,6 +88,8 @@ export interface FormField {
 	options: string | null;
 	default: string | null;
 	depends_on: string | null;
+	/** required only when this expression holds (e.g. company customers) */
+	mandatory_depends_on?: string | null;
 	choices?: string[];
 }
 

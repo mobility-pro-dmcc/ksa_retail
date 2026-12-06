@@ -14,6 +14,7 @@ from frappe.utils import flt, nowdate
 
 from ksa_retail.pos import context, dimensions, fulfilment, idempotency, inputs, margins, payments, pricing, stock
 from ksa_retail.pos.api import catalog, customers, orders, session
+from ksa_retail.pos import customers as pos_customers
 from ksa_retail.pos.api import sales as sales_api
 
 PREFIX = "KSA-POS-TEST"
@@ -219,8 +220,11 @@ class TestPosScenarios(unittest.TestCase):
 				"territory": "Saudi Arabia",
 				"payment_terms": terms,
 				"mobile_no": "0551112222",
-				"address_line1": "King Fahd Rd",
+				"custom_street": "King Fahd Rd",
+				"custom_building_number": "1234",
+				"custom_area": "Al Olaya",
 				"city": "Riyadh",
+				"pincode": "12211",
 				"country": "Saudi Arabia",
 			}
 		)
@@ -746,7 +750,7 @@ class TestPosScenarios(unittest.TestCase):
 
 		form = catalog_api.get_supplier_form()
 		names = [f["fieldname"] for f in form if f["fieldtype"] not in ("Section Break", "Column Break")]
-		for expected in ("supplier_name", "supplier_group", "mobile_no", "address_line1", "city"):
+		for expected in ("supplier_name", "supplier_group", "mobile_no", "custom_street", "city"):
 			self.assertIn(expected, names)
 		made = catalog_api.register_supplier(
 			values=json.dumps(
@@ -1120,6 +1124,98 @@ class TestPosScenarios(unittest.TestCase):
 		)
 		self.assertEqual((billed["purchase_orders"], billed["update_stock"]), ([submitted["name"]], 1))
 
+	def test_94c_zatca_national_address(self):
+		from ksa_retail.pos.api import catalog as catalog_api
+		from ksa_retail.pos.api import customers as customers_api
+
+		form = customers_api.get_registration_form()
+		by_name = {f["fieldname"]: f for f in form}
+		for fieldname in ("custom_street", "custom_building_number", "custom_area", "custom_additional_number", "pincode"):
+			self.assertIn(fieldname, by_name)
+		self.assertEqual(by_name["address_line1"]["mandatory_depends_on"], "eval:doc.customer_type=='Individual'")
+		self.assertEqual(by_name["custom_street"]["depends_on"], "eval:doc.customer_type!='Individual'")
+		self.assertEqual(by_name["custom_building_number"]["mandatory_depends_on"], "eval:doc.customer_type=='Company'")
+
+		company = {
+			"customer_name": f"{PREFIX} Co Buyer",
+			"customer_type": "Company",
+			"customer_group": frappe.db.get_value("Customer Group", {"is_group": 0}),
+			"territory": "Saudi Arabia",
+			"payment_terms": self.cash_terms,
+			"tax_id": "300000000000003",
+			"country": "Saudi Arabia",
+		}
+		# the module directly: the endpoint switches to the cashier's POS language
+		frappe.local.lang = "en"
+		register = pos_customers.register
+		self.assertFails(lambda: register(company), "national address")
+		address = {
+			"custom_street": "Prince Sultan St",
+			"custom_building_number": "8539",
+			"custom_additional_number": "3561",
+			"custom_area": "Al Nuzha",
+			"city": "Jeddah",
+			"pincode": "23545",
+		}
+		self.assertFails(lambda: register({**company, **address, "custom_building_number": "85"}), "4 digits")
+		self.assertFails(lambda: register({**company, **address, "pincode": "235"}), "5 digits")
+
+		made = register({**company, **address})
+		self.assertTrue(made["has_address"])
+		row = frappe.db.get_value(
+			"Address",
+			frappe.db.get_value("Customer", made["name"], "customer_primary_address"),
+			["address_line1", "address_line2", "city", "pincode", *address.keys()],
+			as_dict=True,
+		)
+		self.assertEqual((row.address_line1, row.address_line2), ("8539 Prince Sultan St", "Al Nuzha - الرقم الإضافي: 3561"))
+		self.assertEqual({k: row[k] for k in address}, address)
+
+		# Desk quick entry inserts the customer with the same values
+		desk = frappe.get_doc(
+			{"doctype": "Customer", **company, "customer_name": f"{PREFIX} Desk Buyer", **address, "pincode": "23546"}
+		).insert()
+		desk_address = frappe.get_doc("Address", desk.customer_primary_address)
+		self.assertEqual((desk_address.custom_area, desk_address.pincode), ("Al Nuzha", "23546"))
+
+		# an individual: one address line; the city is the territory
+		individual = {
+			**company,
+			"customer_type": "Individual",
+			"customer_name": f"{PREFIX} Walk-in",
+			"territory": "Riyadh" if frappe.db.exists("Territory", "Riyadh") else "Saudi Arabia",
+		}
+		individual.pop("country")
+		self.assertFails(lambda: register(individual), "address")
+		walk_in = register({**individual, "address_line1": "Al Malqa, near the park"})
+		self.assertTrue(walk_in["has_address"])
+		walk_in_address = frappe.db.get_value(
+			"Address",
+			frappe.db.get_value("Customer", walk_in["name"], "customer_primary_address"),
+			["address_line1", "city", "country", "custom_street"],
+			as_dict=True,
+		)
+		self.assertEqual(
+			(walk_in_address.address_line1, walk_in_address.city, walk_in_address.custom_street),
+			("Al Malqa, near the park", individual["territory"], None),
+		)
+		self.assertTrue(walk_in_address.country)
+
+		supplier = catalog_api.register_supplier(
+			values=json.dumps(
+				{
+					"supplier_name": f"{PREFIX} Addressed Supplier",
+					"supplier_group": frappe.db.get_value("Supplier Group", {"is_group": 0}),
+					"supplier_type": "Company",
+					**address,
+				}
+			)
+		)
+		supplier_address = frappe.db.get_value(
+			"Dynamic Link", {"link_doctype": "Supplier", "link_name": supplier["name"], "parenttype": "Address"}, "parent"
+		)
+		self.assertEqual(frappe.db.get_value("Address", supplier_address, "custom_building_number"), "8539")
+
 	def test_95_order_list_and_filter(self):
 		every = orders.list_orders(self.customer)
 		incomplete = [o["name"] for o in orders.list_orders(self.customer, only_incomplete=1)]
@@ -1265,6 +1361,7 @@ class TestPosScenarios(unittest.TestCase):
 				"customer_group": "Individual",
 				"territory": "Saudi Arabia",
 				"payment_terms": self.cash_terms,
+				"address_line1": "Al Malqa",
 			}
 		)
 		self.assertTrue(cash_customer["cash_only"])

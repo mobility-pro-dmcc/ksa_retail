@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { addStockQuantity, clampQuantity, quantityInCart, toSaleLines, type CartLine } from "../../public/js/ksa_pos/domain/cart";
 import { amountDue, cashShortfall, isBelowMinimum, orderMoney, quoteMoney, submitIntent } from "../../public/js/ksa_pos/domain/checkout";
-import { formLayout, isShown } from "../../public/js/ksa_pos/domain/forms";
+import { collectValues, formLayout, isRequired, isShown } from "../../public/js/ksa_pos/domain/forms";
 import { dimensionKey, dimensionLabel } from "../../public/js/ksa_pos/domain/dimensions";
 import { documentTimeline } from "../../public/js/ksa_pos/domain/documents";
 import { formatAmount, round2 } from "../../public/js/ksa_pos/domain/money";
@@ -249,4 +249,28 @@ test("supplier lines keep their supplier when an order is edited", () => {
 	const lines = toSaleLines([line({ drop_ship: true, supplier: "SUP-1", so_detail: "r1" }), line({ supplier: "ignored" })]);
 	assert.equal(lines[0].supplier, "SUP-1");
 	assert.equal(lines[1].supplier, null);
+});
+
+test("national address: required for company customers only", () => {
+	const field = (fieldname: string, mandatory: string | null = "eval:doc.customer_type=='Company'") => ({
+		fieldname,
+		fieldtype: "Data",
+		label: { en: fieldname, ar: fieldname },
+		reqd: 0 as const,
+		options: null,
+		default: null,
+		depends_on: null,
+		mandatory_depends_on: mandatory,
+	});
+	const fields = [field("custom_street"), field("custom_additional_number", null)];
+	assert.equal(isRequired(fields[0], { customer_type: "Company" }), true);
+	assert.equal(isRequired(fields[0], { customer_type: "Individual" }), false);
+	assert.equal(isRequired(field("x", "eval:frappe.boot.something"), {}), false, "unreadable rule: not required");
+	assert.equal(collectValues(fields, { customer_type: "Company", custom_street: "", custom_additional_number: "" }).valid, false);
+	assert.equal(collectValues(fields, { customer_type: "Individual", custom_street: "", custom_additional_number: "" }).valid, true);
+	assert.equal(isShown("eval:frappe.boot.something", {}), true, "unreadable visibility rule: shown");
+	const notIndividual = "eval:doc.customer_type!='Individual'";
+	assert.equal(isShown(notIndividual, { customer_type: "Individual" }), false, "an individual: address line only");
+	assert.equal(isShown(notIndividual, { customer_type: "Company" }), true);
+	assert.equal(isShown(notIndividual, {}), true, "suppliers have no customer type: national address shown");
 });

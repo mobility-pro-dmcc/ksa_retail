@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { formLayout, isShown, type FormValues } from "../../domain/forms";
+import { formLayout, isRequired, isShown, type FormValues } from "../../domain/forms";
 import { useI18n } from "../../i18n";
 import { useSessionStore } from "../../stores/session";
 import type { FormField } from "../../types";
@@ -14,8 +14,11 @@ const { t } = useI18n();
 const sections = computed(() => formLayout(props.fields));
 const label = (text: { en: string; ar: string }) => text[session.lang] || text.en;
 const shown = (field: FormField) => isShown(field.depends_on, props.values);
+const required = (field: FormField) => isRequired(field, props.values);
 const inputType = (field: FormField) => (field.options === "Phone" ? "tel" : field.options === "Email" ? "email" : "text");
-const isLtr = (field: FormField) => field.options === "Phone" || field.options === "Email" || field.fieldname === "pincode";
+const DIGIT_FIELDS = new Set(["pincode", "custom_building_number", "custom_additional_number"]);
+const isDigits = (field: FormField) => DIGIT_FIELDS.has(field.fieldname);
+const isLtr = (field: FormField) => field.options === "Phone" || field.options === "Email" || isDigits(field);
 </script>
 
 <template>
@@ -31,8 +34,8 @@ const isLtr = (field: FormField) => field.options === "Phone" || field.options =
 								<span>{{ label(field.label) }}</span>
 							</label>
 							<label v-else class="field" :class="{ 'has-error': errors[field.fieldname] }">
-								<span class="field__label">{{ label(field.label) }}<span v-if="field.reqd" class="field__required" aria-hidden="true">*</span></span>
-								<select v-if="field.choices" v-model="values[field.fieldname]" class="input" :required="Boolean(field.reqd)">
+								<span class="field__label">{{ label(field.label) }}<span v-if="required(field)" class="field__required" aria-hidden="true">*</span></span>
+								<select v-if="field.choices" v-model="values[field.fieldname]" class="input" :required="required(field)">
 									<option v-if="!field.reqd" value="" />
 									<option v-for="choice in field.choices" :key="choice" :value="choice">{{ choice }}</option>
 								</select>
@@ -42,7 +45,8 @@ const isLtr = (field: FormField) => field.options === "Phone" || field.options =
 									class="input"
 									:type="inputType(field)"
 									:dir="isLtr(field) ? 'ltr' : undefined"
-									:required="Boolean(field.reqd)"
+									:required="required(field)"
+									:inputmode="isDigits(field) ? 'numeric' : undefined"
 									:data-autofocus="field.fieldname === autofocus ? '' : undefined"
 								/>
 								<span v-if="errors[field.fieldname]" class="field__error">{{ t("required") }}</span>

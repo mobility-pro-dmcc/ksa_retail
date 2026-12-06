@@ -58,14 +58,23 @@ function term(expression: string, values: Values): boolean | null {
  * fieldname). Anything more complex shows the field, as hiding it could block a save.
  */
 export function isShown(dependsOn: string | null | undefined, values: Values): boolean {
-	if (!dependsOn) return true;
+	return evaluate(dependsOn, values, true);
+}
+
+/** Mandatory: `reqd`, or a `mandatory_depends_on` that holds (an expression it cannot read: not mandatory). */
+export function isRequired(field: FormField, values: Values): boolean {
+	return Boolean(field.reqd) || (Boolean(field.mandatory_depends_on) && evaluate(field.mandatory_depends_on, values, false));
+}
+
+function evaluate(dependsOn: string | null | undefined, values: Values, unknown: boolean): boolean {
+	if (!dependsOn) return unknown;
 	const expression = dependsOn.startsWith("eval:") ? dependsOn.slice(5) : `doc.${dependsOn}`;
 	let any = false;
 	for (const alternative of expression.split("||")) {
 		let all = true;
 		for (const part of alternative.split("&&")) {
 			const result = term(part, values);
-			if (result === null) return true;
+			if (result === null) return unknown;
 			all &&= result;
 		}
 		any ||= all;
@@ -89,7 +98,7 @@ export function collectValues(fields: readonly FormField[], values: FormValues):
 	let valid = true;
 	for (const field of fields.filter(isInput)) {
 		const visible = isShown(field.depends_on, values);
-		errors[field.fieldname] = visible && Boolean(field.reqd) && field.fieldtype !== "Check" && !String(values[field.fieldname] ?? "").trim();
+		errors[field.fieldname] = visible && isRequired(field, values) && field.fieldtype !== "Check" && !String(values[field.fieldname] ?? "").trim();
 		valid &&= !errors[field.fieldname];
 		if (visible) payload[field.fieldname] = values[field.fieldname];
 	}
