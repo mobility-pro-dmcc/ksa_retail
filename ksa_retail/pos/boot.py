@@ -4,7 +4,7 @@ import frappe
 from frappe import _
 from frappe.utils import cstr, nowdate
 
-from ksa_retail.pos import dimensions
+from ksa_retail.pos import dimensions, zatca
 from ksa_retail.pos.context import get_context, permitted_warehouses
 from ksa_retail.pos.fulfilment import bill_no_required
 
@@ -49,6 +49,8 @@ def get_boot() -> dict:
 		"prefs": {k: frappe.defaults.get_user_default(f"ksa_pos_{k}") for k in PREFERENCE_KEYS},
 		"desk_url": "/desk" if _major_version("frappe") >= 16 else "/app",
 		"bill_no_required": bill_no_required(),
+		# ksa_compliance installed: Sales Invoices with a ZATCA record print as its ZATCA PDF
+		"zatca_pdf_method": zatca.pdf_method(),
 		"print_formats": {
 			dt: frappe.get_meta(dt).default_print_format or "Standard" for dt in PRINTABLE_DOCTYPES
 		},

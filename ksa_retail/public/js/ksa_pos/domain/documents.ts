@@ -33,3 +33,19 @@ export function printUrl(doctype: string, name: string, format: string, lang: st
 export function creationLabel(entry: LinkedDocument): string {
 	return entry.creation ? String(entry.creation).slice(0, 16).replace("T", " ") : entry.posting_date ?? "";
 }
+
+/** Where Print goes: a Sales Invoice with a ZATCA record downloads its ZATCA PDF
+ * (ksa_compliance), anything else opens the normal print view. */
+export function printTarget(
+	entry: { doctype: string; name: string; zatca_id?: string | null },
+	formats: Partial<Record<string, string>>,
+	lang: string,
+	zatcaMethod: string | null,
+): { url: string; download: boolean } {
+	const format = formats[entry.doctype] || "Standard";
+	if (zatcaMethod && entry.zatca_id && entry.doctype === "Sales Invoice") {
+		const query = new URLSearchParams({ id: entry.zatca_id, print_format: format, lang });
+		return { url: `/api/method/${zatcaMethod}?${query.toString()}`, download: true };
+	}
+	return { url: printUrl(entry.doctype, entry.name, format, lang), download: false };
+}

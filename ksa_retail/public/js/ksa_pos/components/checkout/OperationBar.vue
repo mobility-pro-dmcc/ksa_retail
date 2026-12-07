@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { useDismiss } from "../../composables/dismiss";
-import { documentTimeline, printUrl } from "../../domain/documents";
+import { usePrinting } from "../../composables/printing";
+import { documentTimeline } from "../../domain/documents";
 import { useI18n } from "../../i18n";
 import { useOrdersStore } from "../../stores/orders";
 import { useSaleStore } from "../../stores/sale";
@@ -16,6 +17,7 @@ const sale = useSaleStore();
 const session = useSessionStore();
 const ui = useUiStore();
 const { t } = useI18n();
+const printDocument = usePrinting();
 
 type Menu = "deliver" | "print" | "print-delivery" | "print-invoice" | null;
 const menu = ref<Menu>(null);
@@ -52,7 +54,7 @@ function invoice() {
 function printSingle(doctypeName: LinkedDoctype) {
 	const entry = (doctypeName === "Delivery Note" ? deliveries : invoices).value.at(-1);
 	if (!entry) return;
-	window.open(printUrl(entry.doctype, entry.name, session.boot.print_formats[entry.doctype] || "Standard", session.lang), "_blank", "noopener");
+	printDocument(entry);
 }
 </script>
 

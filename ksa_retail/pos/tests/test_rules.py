@@ -133,3 +133,34 @@ class TestVersionSafeSettings(unittest.TestCase):
 		):
 			self.assertEqual(context._warehouse(None, ["WH-B", "WH-A"]), "WH-B")
 			self.assertIsNone(context._warehouse(None, []))
+
+
+class TestZatcaPrint(unittest.TestCase):
+	"""Print Invoice: the ksa_compliance ZATCA PDF when the invoice has its record."""
+
+	def test_no_app_no_lookup(self):
+		from unittest import mock
+
+		from ksa_retail.pos import zatca
+
+		with mock.patch.object(zatca, "available", return_value=False):
+			self.assertEqual(zatca.additional_fields(["SI-1"]), {})
+			self.assertIsNone(zatca.pdf_method())
+
+	def test_latest_record_per_invoice(self):
+		from unittest import mock
+
+		from ksa_retail.pos import zatca
+
+		rows = [
+			frappe._dict(name="SIAF-3", sales_invoice="SI-1"),
+			frappe._dict(name="SIAF-1", sales_invoice="SI-1"),
+			frappe._dict(name="SIAF-2", sales_invoice="SI-2"),
+		]
+		with mock.patch.object(zatca, "available", return_value=True), mock.patch.object(
+			frappe, "get_all", return_value=rows
+		) as get_all:
+			self.assertEqual(zatca.additional_fields(["SI-1", "SI-2"]), {"SI-1": "SIAF-3", "SI-2": "SIAF-2"})
+			filters = get_all.call_args.kwargs["filters"]
+			self.assertEqual((filters["is_latest"], filters["invoice_doctype"]), (1, "Sales Invoice"))
+			self.assertEqual(zatca.pdf_method(), zatca.PDF_METHOD)

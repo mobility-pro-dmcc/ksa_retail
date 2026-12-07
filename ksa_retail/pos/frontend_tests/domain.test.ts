@@ -4,7 +4,7 @@ import { addStockQuantity, clampQuantity, quantityInCart, toSaleLines, type Cart
 import { amountDue, cashShortfall, isBelowMinimum, orderMoney, quoteMoney, submitIntent } from "../../public/js/ksa_pos/domain/checkout";
 import { collectValues, formLayout, isRequired, isShown } from "../../public/js/ksa_pos/domain/forms";
 import { dimensionKey, dimensionLabel } from "../../public/js/ksa_pos/domain/dimensions";
-import { documentTimeline } from "../../public/js/ksa_pos/domain/documents";
+import { documentTimeline, printTarget } from "../../public/js/ksa_pos/domain/documents";
 import { formatAmount, round2 } from "../../public/js/ksa_pos/domain/money";
 import { fillAmount, missingReference, nextMode, paymentTotal, toPaymentInputs, type PaymentRow } from "../../public/js/ksa_pos/domain/payments";
 import { remainingQuantity } from "../../public/js/ksa_pos/domain/stock";
@@ -273,4 +273,17 @@ test("national address: required for company customers only", () => {
 	assert.equal(isShown(notIndividual, { customer_type: "Individual" }), false, "an individual: address line only");
 	assert.equal(isShown(notIndividual, { customer_type: "Company" }), true);
 	assert.equal(isShown(notIndividual, {}), true, "suppliers have no customer type: national address shown");
+});
+
+test("print: ZATCA PDF for invoices with a ksa_compliance record, else the print view", () => {
+	const formats = { "Sales Invoice": "KSA Invoice" };
+	const method = "ksa_compliance.ksa_compliance.doctype.sales_invoice_additional_fields.sales_invoice_additional_fields.download_zatca_pdf";
+	const zatca = printTarget({ doctype: "Sales Invoice", name: "SI-1", zatca_id: "SIAF-9" }, formats, "ar", method);
+	assert.equal(zatca.download, true);
+	assert.equal(zatca.url, `/api/method/${method}?id=SIAF-9&print_format=KSA+Invoice&lang=ar`);
+	const plain = printTarget({ doctype: "Sales Invoice", name: "SI-2", zatca_id: null }, formats, "en", method);
+	assert.equal(plain.download, false);
+	assert.ok(plain.url.startsWith("/printview?doctype=Sales+Invoice&name=SI-2&format=KSA+Invoice"));
+	assert.equal(printTarget({ doctype: "Sales Invoice", name: "SI-3", zatca_id: "SIAF-1" }, formats, "en", null).download, false, "app not installed");
+	assert.equal(printTarget({ doctype: "Delivery Note", name: "DN-1", zatca_id: "X" }, {}, "en", method).download, false);
 });

@@ -18,7 +18,7 @@ import frappe
 from frappe import _
 from frappe.utils import cint, cstr, flt
 
-from ksa_retail.pos import dimensions, pricing
+from ksa_retail.pos import dimensions, pricing, zatca
 
 EPSILON = 1e-9
 MONEY_EPSILON = 0.01
@@ -457,6 +457,10 @@ def _linked_documents(order) -> dict:
 		if frappe.get_meta("Purchase Receipt").has_field("ksa_sales_order")
 		else []
 	)
+	# a ZATCA (ksa_compliance) record per invoice: Print Invoice downloads its ZATCA PDF
+	zatca_ids = zatca.additional_fields([i.name for i in invoices])
+	for invoice in invoices:
+		invoice.zatca_id = zatca_ids.get(invoice.name)
 	supplier_unbilled = any(po.status == "Delivered" and flt(po.per_billed) < 99.99 for po in purchase_orders)
 	for po in purchase_orders:
 		po.pop("per_billed", None)

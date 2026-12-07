@@ -1,17 +1,16 @@
 <script setup lang="ts">
-import { creationLabel, printUrl, type TimelineEntry } from "../../domain/documents";
+import { usePrinting } from "../../composables/printing";
+import { creationLabel, type TimelineEntry } from "../../domain/documents";
 import { useI18n } from "../../i18n";
-import { useSessionStore } from "../../stores/session";
 import AppIcon from "../common/AppIcon.vue";
 
 defineProps<{ entries: TimelineEntry[] }>();
 const emit = defineEmits<{ (event: "done"): void }>();
-const session = useSessionStore();
 const { t, doctype } = useI18n();
+const printDocument = usePrinting();
 
 function print(entry: TimelineEntry) {
-	const format = session.boot.print_formats[entry.doctype] || "Standard";
-	window.open(printUrl(entry.doctype, entry.name, format, session.lang), "_blank", "noopener");
+	printDocument(entry);
 	emit("done");
 }
 </script>

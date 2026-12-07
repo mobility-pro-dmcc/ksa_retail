@@ -52,6 +52,8 @@ export interface Boot {
 	prefs: { mode_of_payment: string | null; lang: string | null; theme: string | null };
 	desk_url: string;
 	bill_no_required: boolean;
+	/** ksa_compliance's ZATCA PDF method, when the app is installed */
+	zatca_pdf_method: string | null;
 	print_formats: Record<LinkedDoctype, string>;
 	perms: Record<PermissionDoctype, { create: boolean; submit: boolean }>;
 	today: string;
@@ -184,6 +186,8 @@ export interface LinkedDocument {
 	is_return?: 0 | 1;
 	status?: string;
 	bill_no?: string;
+	/** Sales Invoice with a ksa_compliance record: printed as its ZATCA PDF */
+	zatca_id?: string | null;
 }
 
 export interface OrderDetail {
