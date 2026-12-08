@@ -1124,6 +1124,64 @@ class TestPosScenarios(unittest.TestCase):
 		)
 		self.assertEqual((billed["purchase_orders"], billed["update_stock"]), ([submitted["name"]], 1))
 
+	def test_94b2_delivery_note_from_another_site_to_purchase_receipt(self):
+		from ksa_retail.purchasing import make_purchase_order_from_sales_order as convert
+
+		ordered = convert(
+			doc={
+				"doctype": "Sales Order",
+				"name": "SUP-SO-DN",
+				"company": "Supplier Co",
+				"items": [{"idx": 1, "item_code": "T-MIC", "qty": 6, "rate": 250}],
+			},
+			supplier=self.supplier,
+			submit=1,
+		)
+		delivery = {
+			"doctype": "Delivery Note",
+			"name": "SUP-DN-1",
+			"company": "Supplier Co",
+			"posting_date": nowdate(),
+			"items": [
+				{"idx": 1, "item_code": "T-MIC", "qty": 4, "rate": 250, "production_year": "2025",
+				 "against_sales_order": "SUP-SO-DN"},
+			],
+		}  # fmt: skip
+		received = convert(doc=delivery, supplier=self.supplier)
+		self.assertEqual(
+			(received["doctype"], received["docstatus"], received["purchase_orders"]),
+			("Purchase Receipt", 0, [ordered["name"]]),
+			"a draft received from the order made from their Sales Order",
+		)
+		receipt = frappe.get_doc("Purchase Receipt", received["name"])
+		row = receipt.items[0]
+		self.assertEqual((row.qty, row.rate, row.production_year), (4, 250, "2025"))
+		self.assertEqual((row.purchase_order, receipt.supplier_delivery_note), (ordered["name"], "SUP-DN-1"))
+		self.assertTrue(row.warehouse)
+		again = convert(doc=delivery, supplier=self.supplier)
+		self.assertEqual((again["created"], again["name"]), (False, received["name"]))
+
+		# the remaining 2 of the order plus a line it never had, submitted: stock comes in
+		received = convert(
+			doc={
+				**delivery,
+				"name": "SUP-DN-2",
+				"items": [
+					{"idx": 1, "item_code": "T-MIC", "qty": 2, "rate": 250, "production_year": "2025",
+					 "against_sales_order": "SUP-SO-DN"},
+					{"idx": 2, "item_code": "T-VAL", "qty": 5, "rate": 3, "production_year": "2025"},
+				],
+			},
+			supplier=self.supplier,
+			submit=1,
+		)  # fmt: skip
+		self.assertEqual(received["docstatus"], 1)
+		self.assertEqual(len(received["purchase_orders"]), 2, "a new, submitted order for the extra line")
+		new_order = next(o for o in received["purchase_orders"] if o != ordered["name"])
+		self.assertEqual(frappe.db.get_value("Purchase Order", new_order, "docstatus"), 1)
+		self.assertTrue(frappe.db.exists("Stock Ledger Entry", {"voucher_no": received["name"], "is_cancelled": 0}))
+		self.assertFails(lambda: convert(doc={**delivery, "name": "SUP-DN-R", "is_return": 1}, supplier=self.supplier), "return")
+
 	def test_94c_zatca_national_address(self):
 		from ksa_retail.pos.api import catalog as catalog_api
 		from ksa_retail.pos.api import customers as customers_api

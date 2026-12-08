@@ -223,8 +223,14 @@ def make_purchase_order_from_sales_order(
 	order's Order Confirmation No, so sending the same Sales Order again returns the
 	Purchase Order already made from it. Store the returned name as the Sales Order's
 	Customer's Purchase Order (po_no): ERPNext carries it to the supplier's Sales Invoice,
-	and that invoice is then billed against this order."""
-	source = _source_document(doc if doc is not None else sales_order, "Sales Order")
+	and that invoice is then billed against this order.
+
+	A supplier's Delivery Note sent to the same endpoint is received: see
+	_receive_delivery_note (submitted Purchase Order, Purchase Receipt draft or submitted
+	as `submit` says)."""
+	source = _source_document(doc if doc is not None else sales_order, ("Sales Order", "Delivery Note"))
+	if source.doctype == "Delivery Note":
+		return _receive_delivery_note(source, supplier, company, cint(submit))
 	frappe.has_permission("Purchase Order", "create", throw=True)
 	if cint(submit):
 		frappe.has_permission("Purchase Order", "submit", throw=True)
@@ -268,10 +274,179 @@ def make_purchase_order_from_sales_order(
 	return _order_result(order, source, created=True)
 
 
+def _receive_delivery_note(source, supplier: str | None, company: str | None, submit: int) -> dict:
+	"""The supplier delivered: our Purchase Receipt for their Delivery Note, made from
+	submitted Purchase Orders.
+
+	Lines go first to the orders the delivery refers to (the customer's order number po_no,
+	or the order made from the supplier's Sales Order it delivers, by Order Confirmation No);
+	lines those orders do not cover get a new, submitted Purchase Order. The receipt carries
+	the delivered quantities and inventory dimension values (e.g. Production Year), into each
+	order row's warehouse. `submit`: 1 submits the receipt (stock comes in), else a draft.
+	Sending the same Delivery Note again returns the receipt already made from it."""
+	if source.get("is_return") and cint(source.get("is_return")):
+		frappe.throw(_("Return Delivery Notes are not converted. Make a Purchase Return instead."))
+	frappe.has_permission("Purchase Order", "submit", throw=True)
+	frappe.has_permission("Purchase Receipt", "submit" if submit else "create", throw=True)
+	company = company or _default_company()
+	supplier = supplier or _supplier_for(source.get("company"))
+	reference = cstr(source.get("name")).strip()
+	if not reference:
+		frappe.throw(_("The Delivery Note has no name."))
+
+	existing = frappe.db.get_value(
+		"Purchase Receipt",
+		{"supplier": supplier, "supplier_delivery_note": reference, "docstatus": ["<", 2], "company": company},
+		"name",
+	)
+	if existing:
+		return _receipt_result(frappe.get_doc("Purchase Receipt", existing), source, created=False)
+
+	rows = _rows_from(source, supplier)
+	linked, leftover = _receive_against_orders(supplier, company, rows, _referenced_orders(source, supplier, company))
+	if leftover:
+		order = build_purchase_order(
+			supplier,
+			company,
+			[{k: v for k, v in r.items() if k != "dims"} for r in leftover],
+			currency=source.get("currency"),
+		)
+		if order.meta.has_field("order_confirmation_no"):
+			sales_orders = sorted({cstr(i.get("against_sales_order")) for i in source["items"] if i.get("against_sales_order")})
+			order.order_confirmation_no = ", ".join(sales_orders) or reference
+			order.order_confirmation_date = getdate(source.get("posting_date")) if source.get("posting_date") else getdate()
+		_submit(order)
+		for row, order_row in zip(leftover, order.items, strict=True):
+			linked.append(
+				{
+					**row,
+					"fields": {"purchase_order": order.name, "purchase_order_item": order_row.name},
+					"warehouse": order_row.warehouse,
+				}
+			)
+
+	receipt = _build_purchase(
+		"Purchase Receipt", supplier, company, linked, None, {"set_posting_time": 0}, source.get("currency")
+	)
+	receipt.set_warehouse = common_warehouse(receipt)
+	if receipt.meta.has_field("supplier_delivery_note"):
+		receipt.supplier_delivery_note = reference
+	receipt.remarks = _("Received with Delivery Note {0} of {1}").format(reference, source.get("company") or supplier)
+	if submit:
+		_submit(receipt)
+	else:
+		receipt.flags.ignore_mandatory = True  # a draft to check before the stock comes in
+		receipt.insert()
+	return _receipt_result(receipt, source, created=True)
+
+
+def _referenced_orders(source, supplier: str, company: str) -> list[str]:
+	"""Our submitted Purchase Orders the supplier's delivery refers to."""
+	names = set()
+	if cstr(source.get("po_no")).strip():
+		names |= {n.strip() for n in cstr(source["po_no"]).split(",") if n.strip()}
+	confirmations = {cstr(i.get("against_sales_order")) for i in source["items"] if i.get("against_sales_order")}
+	if confirmations and frappe.get_meta("Purchase Order").has_field("order_confirmation_no"):
+		names |= set(
+			frappe.get_all(
+				"Purchase Order",
+				filters={"order_confirmation_no": ["in", list(confirmations)], "supplier": supplier},
+				pluck="name",
+			)
+		)
+	if not names:
+		return []
+	return frappe.get_all(
+		"Purchase Order",
+		filters={
+			"name": ["in", list(names)],
+			"supplier": supplier,
+			"company": company,
+			"docstatus": 1,
+			"status": ["not in", ["Closed", "On Hold", "Completed"]],
+		},
+		pluck="name",
+		order_by="transaction_date asc, creation asc",
+	)
+
+
+def _receive_against_orders(supplier: str, company: str, rows: list[dict], orders: list[str]):
+	"""Splits the delivered lines over the referenced orders' rows not yet received (drafts
+	count, so a second draft never receives the same quantity). Returns (linked rows, the
+	rest). With Buying Settings "Maintain Same Rate", only rows at the delivered rate."""
+	if not orders:
+		return [], rows
+	order_rows = frappe.db.sql(
+		"""select poi.name, poi.parent, poi.item_code, poi.stock_qty, poi.warehouse, poi.rate, poi.conversion_factor,
+			(select ifnull(sum(pri.stock_qty), 0) from `tabPurchase Receipt Item` pri
+				join `tabPurchase Receipt` pr on pr.name = pri.parent
+				where pr.docstatus < 2 and pri.purchase_order_item = poi.name) as received
+		from `tabPurchase Order Item` poi
+		where poi.parent in %s order by field(poi.parent, {}), poi.idx""".format(", ".join(["%s"] * len(orders))),
+		(tuple(orders), *orders),
+		as_dict=True,
+	)
+	same_rate = cint(frappe.db.get_single_value("Buying Settings", "maintain_same_rate")) and (
+		frappe.db.get_single_value("Buying Settings", "maintain_same_rate_action") or "Stop"
+	) != "Warn"
+	left = {r.name: flt(r.stock_qty) - flt(r.received) for r in order_rows}
+	linked, rest = [], []
+	for row in rows:
+		factor = flt(row.get("conversion_factor")) or 1
+		need = flt(row["qty"]) * factor
+		stock_rate = flt(row["rate"]) / factor
+		for order_row in order_rows:
+			if order_row.item_code != row["item_code"] or left[order_row.name] <= 1e-9:
+				continue
+			if same_rate and abs(flt(order_row.rate) / (flt(order_row.conversion_factor) or 1) - stock_rate) > 0.005:
+				continue
+			take = min(need, left[order_row.name])
+			left[order_row.name] -= take
+			need -= take
+			linked.append(
+				{
+					"item_code": row["item_code"],
+					"qty": take,
+					"rate": stock_rate,
+					"dims": row.get("dims") or {},
+					"fields": {"purchase_order": order_row.parent, "purchase_order_item": order_row.name},
+					"warehouse": order_row.warehouse,
+				}
+			)
+			if need <= 1e-9:
+				break
+		if need > 1e-9:
+			remainder = dict(row)
+			if factor != 1 and need < flt(row["qty"]) * factor - 1e-9:
+				remainder.update({"qty": need, "rate": stock_rate, "uom": None, "conversion_factor": None})
+			rest.append(remainder)
+	return linked, rest
+
+
+def _receipt_result(receipt, source, created: bool) -> dict:
+	source_total = flt(source.get("rounded_total")) or flt(source.get("grand_total"))
+	total = flt(receipt.get("rounded_total")) or flt(receipt.grand_total)
+	orders = sorted({row.purchase_order for row in receipt.items if row.get("purchase_order")})
+	return {
+		"doctype": "Purchase Receipt",
+		"name": receipt.name,
+		"purchase_orders": orders,
+		"purchase_order": orders[0] if len(orders) == 1 else None,
+		"created": created,
+		"docstatus": receipt.docstatus,
+		"supplier": receipt.supplier,
+		"supplier_delivery_note": receipt.get("supplier_delivery_note"),
+		"grand_total": total,
+		"source_grand_total": source_total,
+		"difference": flt(total - source_total, 2) if source_total else None,
+	}
+
+
 def _order_result(order, source, created: bool) -> dict:
 	source_total = flt(source.get("rounded_total")) or flt(source.get("grand_total"))
 	total = flt(order.get("rounded_total")) or flt(order.grand_total)
 	return {
+		"doctype": "Purchase Order",
 		"name": order.name,
 		"created": created,
 		"docstatus": order.docstatus,
@@ -290,8 +465,11 @@ def _source_invoice(raw) -> frappe._dict:
 	return source
 
 
-def _source_document(raw, doctype: str) -> frappe._dict:
-	"""The seller's document (JSON, a dict, or a whole /api/resource response) with items."""
+def _source_document(raw, doctype: str | tuple) -> frappe._dict:
+	"""The seller's document (JSON, a dict, or a whole /api/resource response) with items.
+	`doctype`: the expected doctype, or several (a document without one is the first)."""
+	doctypes = (doctype,) if isinstance(doctype, str) else tuple(doctype)
+	doctype = doctypes[0]
 	if isinstance(raw, str):
 		try:
 			raw = json.loads(raw)
@@ -301,11 +479,13 @@ def _source_document(raw, doctype: str) -> frappe._dict:
 		raw = raw["data"]  # the whole /api/resource response
 	if not isinstance(raw, dict) or not isinstance(raw.get("items"), list) or not raw["items"]:
 		frappe.throw(_("Send the {0} document with its items.").format(_(doctype)))
-	if raw.get("doctype") not in (None, doctype):
-		frappe.throw(_("Expected a {0}, got {1}.").format(_(doctype), raw.get("doctype")))
+	if raw.get("doctype") not in (None, *doctypes):
+		frappe.throw(
+			_("Expected a {0}, got {1}.").format(" / ".join(_(d) for d in doctypes), raw.get("doctype"))
+		)
 	if cint(raw.get("docstatus")) == 2:
-		frappe.throw(_("{0} {1} is cancelled.").format(_(doctype), raw.get("name")))
-	return frappe._dict(raw)
+		frappe.throw(_("{0} {1} is cancelled.").format(_(raw.get("doctype") or doctype), raw.get("name")))
+	return frappe._dict({"doctype": doctype, **raw})
 
 
 def _bill_against_open_orders(
