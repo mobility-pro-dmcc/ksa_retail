@@ -9,7 +9,19 @@ After the action the customer's unused credit is linked to open invoices (best e
 import frappe
 from frappe import _
 
-from ksa_retail.pos import customers, fulfilment, invoicing, margins, order_editing, payments, pricing, returns
+from ksa_retail.pos import (
+	customers,
+	fulfilment,
+	invoicing,
+	margins,
+	order_editing,
+	payments,
+	pricing,
+	quotations,
+	returns,
+	stock,
+)
+from ksa_retail.pos.context import require_warehouse
 from ksa_retail.pos.inputs import Discount, DropShip, PaymentLine, SaleLine
 from ksa_retail.pos.order_summary import order_detail
 from ksa_retail.purchasing import purchase_for_order
@@ -59,6 +71,40 @@ def create_sale(
 		)
 	if deliver:
 		created += fulfilment.deliver_order(order.name)
+	if payments_in:
+		created += payments.receive(customer, order.name, payments_in, client_ref)
+	return result(customer, order.name, created)
+
+
+def order_from_quotation(
+	quotation_name: str, payments_in: list[PaymentLine], client_ref: str, new_customer: dict | None = None
+) -> dict:
+	"""Sales Order made from a quotation (ERPNext's mapping: the quotation becomes Ordered),
+	with the same checks as a new sale; optionally paid.
+
+	`new_customer`: for a lead's quotation, the customer form's values. The customer is
+	created from the lead in the same transaction as the order: if the order fails, no
+	customer is saved."""
+	existing = frappe.db.get_value("Sales Order", {"ksa_pos_ref": client_ref, "docstatus": 1}, ["name", "customer"])
+	if existing:
+		return result(existing[1], existing[0], [])
+	if new_customer:
+		quotation = frappe.db.get_value("Quotation", quotation_name, ["quotation_to", "party_name"], as_dict=True)
+		if not quotation or quotation.quotation_to != "Lead":
+			frappe.throw(_("Quotation {0} is not for a lead.").format(quotation_name))
+		customers.register({**new_customer, "lead_name": quotation.party_name})
+	order = quotations.sales_order_from(quotation_name)
+	customer = order.customer
+	_require_customer(customer)
+	# the quotation's own hold becomes the order's
+	stock.validate_order_availability(order, require_warehouse(), release_quotation=quotation_name)
+	margins.validate_order(order)
+	customers.require_full_payment(customer, order, sum(p.amount for p in payments_in))
+	order.ksa_pos_ref = client_ref
+	order.insert()
+	order.submit()
+	created = [("Sales Order", order.name)]
+	fulfilment.lock_order(order.name)
 	if payments_in:
 		created += payments.receive(customer, order.name, payments_in, client_ref)
 	return result(customer, order.name, created)

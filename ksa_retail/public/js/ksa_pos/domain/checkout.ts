@@ -2,7 +2,8 @@
 import type { OrderDetail, Totals } from "../types";
 import { MONEY_EPSILON, round2 } from "./money";
 
-export type SubmitIntent = "none" | "items" | "both" | "pay" | "save";
+/** quote: the cart becomes a quotation; from_quote: the open quotation becomes a Sales Order */
+export type SubmitIntent = "none" | "items" | "both" | "pay" | "save" | "quote" | "from_quote";
 
 export function submitIntent(state: { editing: boolean; viewingOrder: boolean; hasItems: boolean; hasPayment: boolean }): SubmitIntent {
 	if (state.editing) return "save";

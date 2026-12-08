@@ -20,11 +20,15 @@ const copy = computed(() => {
 			return { label: t("submitPay") };
 		case "save":
 			return { label: t("submitSave") };
+		case "quote":
+			return { label: t("submitQuote") };
+		case "from_quote":
+			return { label: sale.paidNow > 0 ? t("submitFromQuoteBoth") : t("submitFromQuote") };
 		default:
 			return { label: t("submitNone") };
 	}
 });
-const creating = computed(() => sale.intent === "items" || sale.intent === "both" || sale.intent === "save");
+const creating = computed(() => ["items", "both", "save", "quote", "from_quote"].includes(sale.intent));
 /** why the items cannot be submitted yet (the server enforces the same rules) */
 const blocker = computed(() => {
 	if (!creating.value) return null;
@@ -35,7 +39,7 @@ const blocker = computed(() => {
 const disabled = computed(
 	() =>
 		sale.intent === "none" ||
-		!customer.selected ||
+		!(customer.selected || customer.lead) ||
 		Boolean(sale.busy) ||
 		Boolean(blocker.value) ||
 		(sale.intent === "save" && !sale.lines.length),

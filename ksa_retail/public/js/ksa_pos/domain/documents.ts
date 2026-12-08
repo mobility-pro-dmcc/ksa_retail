@@ -5,6 +5,7 @@ export interface TimelineEntry extends LinkedDocument {
 }
 
 export const LINKED_DOCTYPES: readonly LinkedDoctype[] = [
+	"Quotation",
 	"Sales Order",
 	"Delivery Note",
 	"Sales Invoice",

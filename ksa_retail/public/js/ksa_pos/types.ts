@@ -30,11 +30,13 @@ export type PermissionDoctype =
 	| "Purchase Order"
 	| "Purchase Receipt"
 	| "Purchase Invoice"
+	| "Quotation"
 	| "Supplier"
 	| "Item"
-	| "Brand";
+	| "Brand"
+	| "Lead";
 
-export type LinkedDoctype = Exclude<PermissionDoctype, "Customer" | "Supplier" | "Item" | "Brand">;
+export type LinkedDoctype = Exclude<PermissionDoctype, "Customer" | "Supplier" | "Item" | "Brand" | "Lead">;
 
 export interface Boot {
 	settings: {
@@ -57,6 +59,8 @@ export interface Boot {
 	print_formats: Record<LinkedDoctype, string>;
 	perms: Record<PermissionDoctype, { create: boolean; submit: boolean }>;
 	today: string;
+	/** default validity of a new quotation */
+	quotation_valid_days: number;
 	csrf_token: string;
 }
 
@@ -295,4 +299,48 @@ export interface SalesReport {
 		payments: ReportPayment[];
 	};
 	truncated: boolean;
+}
+
+/** Leads and quotations (ksa_retail.pos.api.leads / quotations) */
+export interface LeadSummary {
+	name: string;
+	lead_name: string | null;
+	company_name: string | null;
+	mobile_no: string | null;
+	email_id: string | null;
+	territory: string | null;
+	status: string;
+	/** the customer this lead became, if any */
+	customer?: string | null;
+}
+
+export type PartyType = "Customer" | "Lead";
+
+export interface QuotationCard {
+	name: string;
+	date: string;
+	valid_till: string | null;
+	status: string;
+	total: number;
+	item_count: number;
+	items: { item_code: string; item_name: string; qty: number }[];
+}
+
+export interface QuotationDetail {
+	name: string;
+	party_type: PartyType;
+	party: string;
+	party_name: string;
+	/** the customer the order goes to (for a lead: the customer it became) */
+	customer: string | null;
+	date: string;
+	valid_till: string | null;
+	status: string;
+	docstatus: number;
+	lines: { item_code: string; item_name: string; qty: number; rate: number; amount: number; dims: DimensionValues }[];
+	totals: Totals;
+	total: number;
+	sales_orders: string[];
+	can_order: boolean;
+	can_lose: boolean;
 }

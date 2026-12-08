@@ -7,6 +7,10 @@ import type {
 	CustomerSummary,
 	DiscountInput,
 	FormField,
+	LeadSummary,
+	PartyType,
+	QuotationCard,
+	QuotationDetail,
 	ItemSearchResult,
 	LineQuantities,
 	OrderCard,
@@ -111,4 +115,31 @@ export const reportsApi = {
 export const filesApi = {
 	/** a private file attached to the document */
 	attach: (file: File, doctype: string, docname: string) => uploadFile(file, { doctype, docname, is_private: "1" }),
+};
+
+export const leadApi = {
+	search: (query: string, options?: CallOptions) => call<LeadSummary[]>(`${ROOT}.leads.search_leads`, { query }, options),
+	get: (lead: string, options?: CallOptions) => call<LeadSummary>(`${ROOT}.leads.get_lead`, { lead }, options),
+	registrationForm: () => call<FormField[]>(`${ROOT}.leads.get_lead_form`),
+	register: (values: Record<string, string | number>) => call<LeadSummary>(`${ROOT}.leads.register_lead`, { values }),
+	customerValues: (lead: string) => call<Record<string, string>>(`${ROOT}.leads.customer_values`, { lead }),
+};
+
+export const quotationApi = {
+	create: (args: {
+		client_ref: string;
+		party_type: PartyType;
+		party: string;
+		lines: SaleLineInput[];
+		discount: DiscountInput | null;
+		valid_till: string | null;
+	}) => call<QuotationDetail>(`${ROOT}.quotations.create_quotation`, args),
+	list: (partyType: PartyType, party: string, options?: CallOptions) =>
+		call<QuotationCard[]>(`${ROOT}.quotations.list_quotations`, { party_type: partyType, party }, options),
+	get: (quotation: string, options?: CallOptions) => call<QuotationDetail>(`${ROOT}.quotations.get_quotation`, { quotation }, options),
+	markLost: (args: { client_ref: string; quotation: string; reason: string | null }) =>
+		call<QuotationDetail>(`${ROOT}.quotations.mark_lost`, args),
+	/** `customer`: a lead's new customer, created together with the order (an error saves neither) */
+	makeSalesOrder: (args: { client_ref: string; quotation: string; payments: PaymentInput[]; customer?: Record<string, string | number> | null }) =>
+		call<TransactionResult>(`${ROOT}.quotations.make_sales_order`, args),
 };

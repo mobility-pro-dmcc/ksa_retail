@@ -464,7 +464,15 @@ def _linked_documents(order) -> dict:
 	supplier_unbilled = any(po.status == "Delivered" and flt(po.per_billed) < 99.99 for po in purchase_orders)
 	for po in purchase_orders:
 		po.pop("per_billed", None)
+	quotation_rows = frappe.db.sql(
+		"""select distinct q.name, q.creation, q.transaction_date as posting_date, q.status
+		from `tabQuotation` q join `tabSales Order Item` soi on soi.prevdoc_docname = q.name
+		where soi.parent = %s order by q.creation""",
+		order.name,
+		as_dict=True,
+	)
 	return {
+		"Quotation": quotation_rows,
 		"Sales Order": [{"name": order.name, "creation": order.creation}],
 		"Delivery Note": delivery_notes,
 		"Sales Invoice": invoices,

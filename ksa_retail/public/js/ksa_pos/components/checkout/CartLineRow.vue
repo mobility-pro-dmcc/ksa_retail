@@ -20,8 +20,14 @@ const { t } = useI18n();
 const label = computed(() => dimensionLabel(props.line.dims, session.dimensionFields));
 const rate = computed(() => props.line.rate ?? props.quotedRate ?? props.line.price);
 const choices = ref<Record<string, string[]>>({});
+/** dimension values chosen on the line: supplier lines, and lines added without stock
+ * (a quotation of an item not in stock) that still miss a required value */
+const missingDims = computed(() =>
+	session.boot.dimensions.some((dimension) => dimension.required && !props.line.dims[dimension.fieldname]),
+);
+const choosesDims = computed(() => props.line.drop_ship || missingDims.value);
 onMounted(async () => {
-	if (!props.line.drop_ship) return;
+	if (!choosesDims.value) return;
 	for (const field of session.dimensionFields) choices.value = { ...choices.value, [field]: await catalog.valuesFor(field) };
 });
 
@@ -37,7 +43,7 @@ function onRate(event: Event) {
 			<span class="cart-line__name">{{ line.item_name }}</span>
 			<span class="cart-line__meta">
 				<bdi class="data">{{ line.item_code }}</bdi>
-				<template v-if="line.drop_ship">
+				<template v-if="choosesDims">
 					<select
 						v-for="field in session.dimensionFields"
 						:key="field"
@@ -46,9 +52,10 @@ function onRate(event: Event) {
 						:value="line.dims[field] ?? ''"
 						@change="sale.setLineDimension(line.key, field, inputValue($event))"
 					>
+						<option v-if="!line.dims[field]" value="" disabled>{{ session.dimensionLabel(field) }}</option>
 						<option v-for="value in choices[field] ?? [line.dims[field] ?? '']" :key="value" :value="value">{{ value }}</option>
 					</select>
-					<span class="badge badge--supplier">{{ t("fromSupplier") }}</span>
+					<span v-if="line.drop_ship" class="badge badge--supplier">{{ t("fromSupplier") }}</span>
 				</template>
 				<bdi v-else-if="label" class="tag data">{{ label }}</bdi>
 			</span>

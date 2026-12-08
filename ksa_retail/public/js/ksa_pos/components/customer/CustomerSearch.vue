@@ -5,6 +5,7 @@ import { initials } from "../../domain/text";
 import { useI18n } from "../../i18n";
 import { useCustomerStore } from "../../stores/customer";
 import AppIcon from "../common/AppIcon.vue";
+import SegmentedControl from "../common/SegmentedControl.vue";
 
 const customer = useCustomerStore();
 const { t } = useI18n();
@@ -14,7 +15,32 @@ const open = ref(false);
 const highlighted = ref(0);
 useDismiss(root, () => open.value, () => (open.value = false));
 
-const results = computed(() => customer.results ?? []);
+/** one list for the chosen mode: customers or leads, never mixed */
+const results = computed(() =>
+	customer.mode === "lead"
+		? (customer.leadResults ?? []).map((hit) => ({
+				name: hit.name,
+				title: hit.lead_name || hit.company_name || hit.name,
+				code: hit.company_name && hit.lead_name ? hit.company_name : null,
+				mobile: hit.mobile_no,
+				area: hit.territory,
+			}))
+		: (customer.results ?? []).map((hit) => ({
+				name: hit.name,
+				title: hit.customer_name,
+				code: hit.name !== hit.customer_name ? hit.name : null,
+				mobile: hit.mobile_no,
+				area: hit.territory,
+			})),
+);
+const placeholder = computed(() => (customer.mode === "lead" ? t("searchLeads") : t("searchCustomers")));
+
+function setMode(value: string) {
+	customer.setMode(value === "lead" ? "lead" : "customer");
+	open.value = true;
+	highlighted.value = 0;
+	input.value?.focus();
+}
 
 function onInput(event: Event) {
 	open.value = true;
@@ -24,13 +50,14 @@ function onInput(event: Event) {
 
 function onFocus() {
 	open.value = true;
-	if (customer.results === null) void customer.search(customer.query);
+	if ((customer.mode === "lead" ? customer.leadResults : customer.results) === null) void customer.search(customer.query);
 }
 
 function choose(name: string) {
 	open.value = false;
 	input.value?.blur();
-	void customer.select(name);
+	if (customer.mode === "lead") void customer.selectLead(name);
+	else void customer.select(name);
 }
 
 function onKeydown(event: KeyboardEvent) {
@@ -50,9 +77,19 @@ defineExpose({ focus: () => input.value?.focus() });
 
 <template>
 	<div ref="root" class="customer-search">
+		<SegmentedControl
+			class="customer-search__mode"
+			:model-value="customer.mode"
+			:label="t('searchCustomers')"
+			:options="[
+				{ value: 'customer', label: t('customersMode') },
+				{ value: 'lead', label: t('leadsMode') },
+			]"
+			@update:model-value="setMode"
+		/>
 		<label class="search-field search-field--command">
 			<AppIcon name="search" />
-			<span class="visually-hidden">{{ t("searchCustomers") }}</span>
+			<span class="visually-hidden">{{ placeholder }}</span>
 			<input
 				ref="input"
 				type="search"
@@ -61,7 +98,7 @@ defineExpose({ focus: () => input.value?.focus() });
 				aria-autocomplete="list"
 				aria-controls="customer-results"
 				:aria-expanded="open"
-				:placeholder="t('searchCustomers')"
+				:placeholder="placeholder"
 				:value="customer.query"
 				@input="onInput"
 				@focus="onFocus"
@@ -71,7 +108,7 @@ defineExpose({ focus: () => input.value?.focus() });
 		</label>
 		<div v-if="open" id="customer-results" class="popover customer-search__results" role="listbox">
 			<p v-if="customer.searching && !results.length" class="customer-search__status">{{ t("searching") }}</p>
-			<p v-else-if="!results.length" class="customer-search__status">{{ t("noCustomerMatches") }}</p>
+			<p v-else-if="!results.length" class="customer-search__status">{{ customer.mode === "lead" ? t("noLeadMatches") : t("noCustomerMatches") }}</p>
 			<button
 				v-for="(hit, index) in results"
 				:key="hit.name"
@@ -82,12 +119,12 @@ defineExpose({ focus: () => input.value?.focus() });
 				@pointerenter="highlighted = index"
 				@click="choose(hit.name)"
 			>
-				<span class="monogram">{{ initials(hit.customer_name) }}</span>
+				<span class="monogram">{{ initials(hit.title) }}</span>
 				<span class="customer-hit__main">
-					<strong>{{ hit.customer_name }}</strong>
-					<span class="customer-hit__meta"><bdi v-if="hit.name !== hit.customer_name" class="code">{{ hit.name }}</bdi><bdi v-if="hit.mobile_no" class="data">{{ hit.mobile_no }}</bdi></span>
+					<strong>{{ hit.title }}</strong>
+					<span class="customer-hit__meta"><bdi v-if="hit.code" class="code">{{ hit.code }}</bdi><bdi v-if="hit.mobile" class="data">{{ hit.mobile }}</bdi></span>
 				</span>
-				<span class="customer-hit__area">{{ hit.territory }}</span>
+				<span class="customer-hit__area">{{ hit.area }}</span>
 			</button>
 		</div>
 	</div>

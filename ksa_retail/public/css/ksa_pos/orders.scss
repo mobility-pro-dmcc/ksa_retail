@@ -190,3 +190,27 @@
 .status-track__stage span {
 	position: relative;
 }
+
+/* ---------- quotations */
+.quotation-card {
+	min-block-size: 0;
+}
+
+.quotation-status--open {
+	background: var(--accent-soft, var(--surface-sunken));
+	color: var(--ink);
+}
+
+.quotation-status--done {
+	background: var(--success-soft, var(--surface-sunken));
+	color: var(--success, var(--ink));
+}
+
+.quotation-status--lost {
+	background: var(--danger-soft);
+	color: var(--danger);
+}
+
+.quotation-status--muted {
+	color: var(--ink-faint);
+}

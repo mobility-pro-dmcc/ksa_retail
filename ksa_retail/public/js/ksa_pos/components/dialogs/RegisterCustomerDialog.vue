@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from "vue";
-import { customerApi } from "../../api/endpoints";
+import { customerApi, leadApi } from "../../api/endpoints";
 import { collectValues, initialValues } from "../../domain/forms";
 import { useI18n } from "../../i18n";
 import { useCustomerStore } from "../../stores/customer";
+import { useSaleStore } from "../../stores/sale";
 import { useSessionStore } from "../../stores/session";
 import { useUiStore } from "../../stores/ui";
 import type { FormField } from "../../types";
@@ -12,6 +13,9 @@ import QuickEntryFields from "../common/QuickEntryFields.vue";
 import ModalDialog from "./ModalDialog.vue";
 
 /** The Customer quick entry of ERPNext, rebuilt for the POS: same fields, order and sections. */
+/** `lead`: the customer comes from this lead (its details start the form); `orderQuotation`:
+ * then the open quotation becomes a Sales Order for it. */
+const props = defineProps<{ lead?: string; orderQuotation?: boolean }>();
 const emit = defineEmits<{ (event: "close"): void }>();
 const session = useSessionStore();
 const customer = useCustomerStore();
@@ -47,6 +51,7 @@ onMounted(async () => {
 	try {
 		fields.value = await customerApi.registrationForm();
 		Object.assign(values, initialValues(fields.value));
+		if (props.lead) Object.assign(values, await leadApi.customerValues(props.lead));
 		void dialog.value?.focusFirst();
 	} catch (error) {
 		ui.reportError(error);
@@ -61,7 +66,18 @@ async function save() {
 	if (!result.valid) return;
 	saving.value = true;
 	try {
-		await customer.register(result.payload, files.value);
+		if (props.orderQuotation) {
+			// the customer and the Sales Order are created together: an error saves neither,
+			// and the form stays open to correct it
+			if (await useSaleStore().orderFromQuotation(result.payload)) {
+				const created = customer.selected?.name;
+				if (created && files.value.length) await customer.attachFiles(created, files.value);
+				emit("close");
+			}
+			return;
+		}
+		const payload = props.lead ? { ...result.payload, lead_name: props.lead } : result.payload;
+		await customer.register(payload, files.value);
 		emit("close");
 	} catch (error) {
 		ui.reportError(error);

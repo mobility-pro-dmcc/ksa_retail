@@ -11,6 +11,8 @@ const customerStore = useCustomerStore();
 const session = useSessionStore();
 const { t } = useI18n();
 const customer = computed(() => customerStore.selected);
+const lead = computed(() => customerStore.lead);
+const leadTitle = computed(() => (lead.value ? lead.value.lead_name || lead.value.company_name || lead.value.name : ""));
 const canApplyCredit = computed(
 	() => Boolean(customer.value) && customer.value!.advance > 0.005 && customer.value!.open_invoices > 0.005 && session.can("Payment Entry", "submit"),
 );
@@ -49,6 +51,21 @@ const canApplyCredit = computed(
 			@click="customerStore.applyCredit()"
 		>
 			<AppIcon name="link" />{{ t("applyCredit") }}
+		</button>
+	</section>
+	<section v-else-if="lead" class="customer-header" :aria-label="leadTitle">
+		<span class="monogram monogram--large">{{ initials(leadTitle) }}</span>
+		<div class="customer-header__identity">
+			<h1 class="customer-header__name">{{ leadTitle }}</h1>
+			<p class="customer-header__meta">
+				<span class="badge badge--warning">{{ t("leadTag") }}</span>
+				<span v-if="lead.company_name && lead.lead_name">{{ lead.company_name }}</span>
+				<bdi v-if="lead.mobile_no" class="data">{{ lead.mobile_no }}</bdi>
+				<span v-if="lead.territory">{{ lead.territory }}</span>
+			</p>
+		</div>
+		<button v-if="lead.customer" type="button" class="button button--quiet customer-header__credit" @click="customerStore.select(lead.customer)">
+			<AppIcon name="userPlus" />{{ t("openCustomer") }}
 		</button>
 	</section>
 	<section v-else class="customer-header customer-header--empty">

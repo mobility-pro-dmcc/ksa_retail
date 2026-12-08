@@ -2,13 +2,19 @@
 import { computed } from "vue";
 import { useI18n } from "../../i18n";
 import { useOrdersStore } from "../../stores/orders";
+import { useQuotationsStore } from "../../stores/quotations";
 import { useSaleStore } from "../../stores/sale";
 import MoneyAmount from "../common/MoneyAmount.vue";
 
 const sale = useSaleStore();
 const orders = useOrdersStore();
 const { t } = useI18n();
-const totals = computed(() => (sale.viewingOrder ? orders.active?.totals ?? null : sale.quote));
+const quotations = useQuotationsStore();
+const totals = computed(() => {
+	if (sale.viewingOrder) return orders.active?.totals ?? null;
+	if (sale.viewingQuotation) return quotations.active?.totals ?? null;
+	return sale.quote;
+});
 const money = computed(() => sale.money);
 /** The order's own subtotal / tax lines only add up when its invoices match it (an order
  * made before a tax template existed gets VAT on its invoices instead). */
@@ -36,8 +42,8 @@ const balanceText = computed(() => {
 				<div class="totals__row totals__row--grand"><span>{{ t("netTotal") }}</span><MoneyAmount :value="money.net" /></div>
 			</template>
 			<div v-if="money.paidBefore > 0.005" class="totals__row"><span>{{ t("paidBefore") }}</span><MoneyAmount :value="money.paidBefore" /></div>
-			<div v-if="!sale.editing" class="totals__row"><span>{{ t("paidNow") }}</span><MoneyAmount :value="money.paidNow" /></div>
-			<div class="totals__row totals__row--balance" :class="[`is-${money.balanceLabel}`, { 'is-settled': money.balance < 0.005 }]"><span>{{ balanceText }}</span><MoneyAmount :value="money.balance" /></div>
+			<div v-if="!sale.editing && !sale.quotingMode" class="totals__row"><span>{{ t("paidNow") }}</span><MoneyAmount :value="money.paidNow" /></div>
+			<div v-if="!sale.quotingMode" class="totals__row totals__row--balance" :class="[`is-${money.balanceLabel}`, { 'is-settled': money.balance < 0.005 }]"><span>{{ balanceText }}</span><MoneyAmount :value="money.balance" /></div>
 		</template>
 		<div v-else-if="!sale.quoting" class="totals__row"><span>{{ t("paidNow") }}</span><MoneyAmount :value="sale.paidNow" /></div>
 	</section>

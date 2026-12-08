@@ -1,6 +1,7 @@
 /**
  * Keeps the screen as it was across page reloads (per user, this browser only):
- * customer, open order (and an edit in progress), tab, filter, searches, cart,
+ * customer or lead, open order (and an edit in progress) or quotation, sale / quotation
+ * mode, tab, filter, searches, cart,
  * discount, payment rows and the pending transaction reference.
  * Storage may be unavailable (private mode, blocked): the app then just starts fresh.
  */
@@ -11,6 +12,7 @@ import { debounce } from "../composables/latest";
 import { useCatalogStore } from "./catalog";
 import { useCustomerStore } from "./customer";
 import { useOrdersStore } from "./orders";
+import { useQuotationsStore } from "./quotations";
 import { useSaleStore, type DiscountState } from "./sale";
 import { useSessionStore } from "./session";
 import { useUiStore } from "./ui";
@@ -21,9 +23,13 @@ const SAVE_DELAY_MS = 300;
 interface Snapshot {
 	v: number;
 	customer: string | null;
+	/** a lead being served (then no customer) */
+	lead?: string | null;
 	activeOrder: string | null;
+	activeQuotation?: string | null;
 	editing: boolean;
-	tab: "orders" | "products";
+	tab: "orders" | "quotations" | "products";
+	saleKind?: "sale" | "quotation";
 	filter: "all" | "incomplete";
 	itemQuery: string;
 	brand: string | null;
@@ -56,7 +62,10 @@ function snapshot(): Snapshot {
 	return {
 		v: VERSION,
 		customer: customer.selected?.name ?? null,
+		lead: customer.lead?.name ?? null,
 		activeOrder: orders.active?.name ?? sale.editing,
+		activeQuotation: useQuotationsStore().active?.name ?? null,
+		saleKind: sale.kind,
 		editing: Boolean(sale.editing),
 		tab: ui.tab,
 		filter: orders.filter,
@@ -88,7 +97,8 @@ export async function restoreSession(): Promise<void> {
 	const orders = useOrdersStore();
 	const catalog = useCatalogStore();
 	const session = useSessionStore();
-	ui.tab = saved.tab === "products" ? "products" : "orders";
+	ui.tab = saved.tab === "products" || saved.tab === "quotations" ? saved.tab : "orders";
+	sale.kind = saved.saleKind === "quotation" ? "quotation" : "sale";
 	orders.filter = saved.filter === "incomplete" ? "incomplete" : "all";
 	catalog.query = typeof saved.itemQuery === "string" ? saved.itemQuery : "";
 	catalog.brand = typeof saved.brand === "string" ? saved.brand : null;
@@ -100,13 +110,18 @@ export async function restoreSession(): Promise<void> {
 	if (payments.length) sale.payments = payments;
 	if (saved.clientRef) sale.clientRef = saved.clientRef;
 
+	const quotations = useQuotationsStore();
 	if (saved.customer) {
 		await useCustomerStore().select(saved.customer);
 		if (saved.activeOrder) {
 			await orders.open(saved.activeOrder);
 			if (saved.editing && orders.active) sale.editing = orders.active.name;
 		}
+	} else if (saved.lead) {
+		await useCustomerStore().selectLead(saved.lead);
 	}
+	if (saved.activeQuotation && !orders.active) await quotations.open(saved.activeQuotation);
+	if (ui.tab === "quotations") void quotations.load();
 	if (ui.tab === "products") void catalog.search();
 	if (sale.lines.length && !sale.viewingOrder) sale.requestQuote();
 }

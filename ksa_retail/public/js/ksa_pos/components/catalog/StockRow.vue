@@ -41,7 +41,7 @@ function add(qty: number) {
 		</span>
 		<span class="stock-row__picker">
 			<button type="button" class="chip-button" :disabled="soldOut" :aria-label="`${t('add')} 1`" @click="add(1)">{{ t("addOne") }}</button>
-			<button v-if="tracked" type="button" class="chip-button" :disabled="soldOut" @click="add(left)">{{ t("addAll") }}</button>
+			<button v-if="tracked && left > 0" type="button" class="chip-button" :disabled="soldOut" @click="add(left)">{{ t("addAll") }}</button>
 			<QuantityStepper
 				v-model="quantity"
 				:min="1"

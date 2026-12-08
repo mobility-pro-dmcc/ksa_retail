@@ -6,6 +6,7 @@ import { messages, type Messages } from "./messages";
 type TextKey = { [K in keyof Messages]: Messages[K] extends string ? K : never }[keyof Messages];
 
 const DOCTYPE_KEYS: Record<LinkedDoctype, TextKey> = {
+	Quotation: "doctypeQuotation",
 	"Sales Order": "doctypeSalesOrder",
 	"Delivery Note": "doctypeDeliveryNote",
 	"Sales Invoice": "doctypeSalesInvoice",

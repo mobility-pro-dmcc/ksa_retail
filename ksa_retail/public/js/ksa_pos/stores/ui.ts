@@ -16,7 +16,8 @@ export interface Toast {
 }
 
 export type Dialog =
-	| { kind: "register" }
+	| { kind: "register"; lead?: string; orderQuotation?: boolean }
+	| { kind: "lead" }
 	| { kind: "deliver"; supplier: boolean }
 	| { kind: "invoice" }
 	| { kind: "return" }
@@ -31,7 +32,7 @@ const TOAST_MS: Record<ToastTone, number> = { success: 4500, error: 9000 };
 export const useUiStore = defineStore("ui", () => {
 	const toasts = ref<Toast[]>([]);
 	const dialog = ref<Dialog | null>(null);
-	const tab = ref<"orders" | "products">("orders");
+	const tab = ref<"orders" | "quotations" | "products">("orders");
 
 	function notify(text: string, tone: ToastTone = "success", details: string[] = []): void {
 		const toast = { id: uid(), tone, text, details };

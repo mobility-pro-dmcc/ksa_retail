@@ -86,11 +86,11 @@ def line_minimums(order) -> list[float]:
 	"""Minimum rate per order line, in the line's UOM (0 = none)."""
 	by_warehouse: dict = {}
 	for row in order.items:
-		by_warehouse.setdefault(row.warehouse or order.set_warehouse, set()).add(row.item_code)
+		by_warehouse.setdefault(row.warehouse or order.get("set_warehouse"), set()).add(row.item_code)
 	minimums = {wh: minimum_rates(codes, wh) for wh, codes in by_warehouse.items()}
 	return [
 		flt(
-			minimums[row.warehouse or order.set_warehouse][row.item_code]["min_rate"]
+			minimums[row.warehouse or order.get("set_warehouse")][row.item_code]["min_rate"]
 			* flt(row.conversion_factor or 1),
 			2,
 		)

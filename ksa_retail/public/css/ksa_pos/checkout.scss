@@ -609,3 +609,24 @@
 	color: var(--warning);
 	font-size: var(--text-xs);
 }
+
+/* ---------- quotations in the checkout */
+.checkout__kind {
+	align-self: flex-start;
+}
+
+.valid-till {
+	max-inline-size: 220px;
+}
+
+.lost-form {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-end;
+	gap: var(--space-2);
+	margin-block-end: var(--space-2);
+}
+
+.lost-form .field {
+	flex: 1 1 200px;
+}

@@ -18,10 +18,13 @@ import BrandMark from "./layout/BrandMark.vue";
 import UserMenu from "./layout/UserMenu.vue";
 import WarehousePicker from "./layout/WarehousePicker.vue";
 import OrdersPanel from "./orders/OrdersPanel.vue";
+import QuotationsPanel from "./orders/QuotationsPanel.vue";
+import { useQuotationsStore } from "../stores/quotations";
 
 const session = useSessionStore();
 const customer = useCustomerStore();
 const orders = useOrdersStore();
+const quotations = useQuotationsStore();
 const sale = useSaleStore();
 const ui = useUiStore();
 const { t } = useI18n();
@@ -36,6 +39,7 @@ watch(
 	() => ui.tab,
 	(tab) => {
 		if (tab === "orders" && customer.selected && orders.cards === null) void orders.load();
+		if (tab === "quotations" && (customer.selected || customer.lead) && quotations.cards === null) void quotations.load();
 	},
 );
 
@@ -82,7 +86,10 @@ onBeforeUnmount(() => {
 			<BrandMark />
 			<div class="topbar__search">
 				<CustomerSearch ref="search" />
-				<button v-if="session.can('Customer', 'create')" type="button" class="button button--accent" @click="ui.openDialog({ kind: 'register' })">
+				<button v-if="customer.mode === 'lead' && session.can('Lead', 'create')" type="button" class="button button--accent" @click="ui.openDialog({ kind: 'lead' })">
+					<AppIcon name="userPlus" /><span>{{ t("newLead") }}</span>
+				</button>
+				<button v-else-if="customer.mode === 'customer' && session.can('Customer', 'create')" type="button" class="button button--accent" @click="ui.openDialog({ kind: 'register' })">
 					<AppIcon name="userPlus" /><span>{{ t("registerCustomer") }}</span>
 				</button>
 			</div>
@@ -116,8 +123,18 @@ onBeforeUnmount(() => {
 			<section class="workspace__main">
 				<CustomerHeader />
 				<nav class="tabs" :aria-label="t('orders')">
-					<button type="button" class="tabs__tab" :aria-selected="ui.tab === 'orders'" role="tab" @click="ui.tab = 'orders'">
+					<button v-if="!customer.lead" type="button" class="tabs__tab" :aria-selected="ui.tab === 'orders'" role="tab" @click="ui.tab = 'orders'">
 						{{ t("orders") }}<span v-if="orders.cards" class="count">{{ orders.cards.length }}{{ orders.hasMore ? "+" : "" }}</span>
+					</button>
+					<button
+						v-if="session.can('Quotation', 'create')"
+						type="button"
+						class="tabs__tab"
+						:aria-selected="ui.tab === 'quotations'"
+						role="tab"
+						@click="ui.tab = 'quotations'"
+					>
+						{{ t("quotations") }}<span v-if="quotations.cards" class="count">{{ quotations.cards.length }}</span>
 					</button>
 					<button type="button" class="tabs__tab" :aria-selected="ui.tab === 'products'" role="tab" @click="ui.tab = 'products'">
 						{{ t("products") }}
@@ -131,6 +148,7 @@ onBeforeUnmount(() => {
 				</nav>
 				<div class="workspace__scroll">
 					<OrdersPanel v-if="ui.tab === 'orders' && customer.selected" />
+					<QuotationsPanel v-else-if="ui.tab === 'quotations' && (customer.selected || customer.lead)" />
 					<CatalogPanel v-else-if="ui.tab === 'products'" />
 				</div>
 			</section>

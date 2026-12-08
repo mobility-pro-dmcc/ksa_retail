@@ -4,7 +4,7 @@ import frappe
 from frappe import _
 from frappe.utils import cstr, nowdate
 
-from ksa_retail.pos import dimensions, zatca
+from ksa_retail.pos import dimensions, quotations, zatca
 from ksa_retail.pos.context import get_context, permitted_warehouses
 from ksa_retail.pos.fulfilment import bill_no_required
 
@@ -12,9 +12,9 @@ PREFERENCE_KEYS = ("mode_of_payment", "lang", "theme", "warehouse")
 PREFERENCE_VALUES = {"lang": ("en", "ar"), "theme": ("", "light", "dark")}
 PRINTABLE_DOCTYPES = (
 	"Sales Order", "Delivery Note", "Sales Invoice", "Payment Entry", "Purchase Order",
-	"Purchase Receipt", "Purchase Invoice",
+	"Purchase Receipt", "Purchase Invoice", "Quotation",
 )  # fmt: skip
-PERMISSION_DOCTYPES = ("Customer", "Supplier", "Item", "Brand", *PRINTABLE_DOCTYPES)
+PERMISSION_DOCTYPES = ("Customer", "Supplier", "Item", "Brand", "Lead", *PRINTABLE_DOCTYPES)
 
 
 def get_boot() -> dict:
@@ -59,6 +59,7 @@ def get_boot() -> dict:
 			for dt in PERMISSION_DOCTYPES
 		},
 		"today": nowdate(),
+		"quotation_valid_days": quotations.VALID_DAYS,
 	}
 
 

@@ -16,3 +16,4 @@ ksa_retail.patches.customizations.item_20261202_081311
 ksa_retail.patches.customizations.item_20261202_112043
 ksa_retail.patches.customizations.brand_20261202_151604
 ksa_retail.patches.customizations.address_20261206_084724
+ksa_retail.patches.customizations.quotation_item_20261208_144157

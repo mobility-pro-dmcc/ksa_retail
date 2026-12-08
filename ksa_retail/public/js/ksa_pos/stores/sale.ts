@@ -6,10 +6,10 @@
  */
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
-import { catalogApi, salesApi } from "../api/endpoints";
+import { catalogApi, quotationApi, salesApi } from "../api/endpoints";
 import { createLatest, debounce } from "../composables/latest";
 import { addStockQuantity, clampQuantity, toSaleLines, type CartLine } from "../domain/cart";
-import { amountDue, cashShortfall, isBelowMinimum, orderMoney, quoteMoney, submitIntent, type MoneyView } from "../domain/checkout";
+import { amountDue, cashShortfall, isBelowMinimum, orderMoney, quoteMoney, submitIntent, type MoneyView, type SubmitIntent } from "../domain/checkout";
 import { formatAmount, formatQuantity } from "../domain/money";
 import { fillAmount, hasPayment, missingReference, nextMode, paymentTotal, toPaymentInputs, type PaymentRow } from "../domain/payments";
 import { remainingQuantity } from "../domain/stock";
@@ -19,6 +19,7 @@ import type { CatalogItem, DimensionValues, DiscountInput, LineQuantities, Order
 import { useCatalogStore } from "./catalog";
 import { useCustomerStore } from "./customer";
 import { useOrdersStore } from "./orders";
+import { useQuotationsStore } from "./quotations";
 import { useSessionStore } from "./session";
 import { useUiStore } from "./ui";
 
@@ -43,17 +44,28 @@ export const useSaleStore = defineStore("sale", () => {
 	const clientRef = ref(uid());
 	const busy = ref<Busy>(null);
 	const quoteRequest = createLatest();
+	/** what the cart becomes for a customer: a sale or a quotation (a lead: always a quotation) */
+	const kind = ref<"sale" | "quotation">("sale");
+	/** valid till of a new quotation ("" = the default number of days) */
+	const validTill = ref("");
 
 	const orders = useOrdersStore();
+	const quotations = useQuotationsStore();
 	const text = computed(() => messages[session.lang]);
 	const viewingOrder = computed(() => Boolean(orders.active) && !editing.value);
+	const viewingQuotation = computed(() => Boolean(quotations.active) && !orders.active && !editing.value);
+	/** the cart makes a quotation */
+	const quoting_mode = computed(() => !viewingQuotation.value && !viewingOrder.value && !editing.value && (Boolean(useCustomerStore().lead) || kind.value === "quotation"));
 	const editingOrder = computed<OrderDetail | null>(() => (editing.value ? orders.active : null));
-	const paidNow = computed(() => (editing.value ? 0 : paymentTotal(payments.value)));
-	const intent = computed(() =>
-		submitIntent({ editing: Boolean(editing.value), viewingOrder: viewingOrder.value, hasItems: lines.value.length > 0, hasPayment: hasPayment(payments.value) }),
-	);
+	const paidNow = computed(() => (editing.value || quoting_mode.value ? 0 : paymentTotal(payments.value)));
+	const intent = computed<SubmitIntent>(() => {
+		if (viewingQuotation.value) return quotations.active?.can_order ? "from_quote" : "none";
+		if (quoting_mode.value) return lines.value.length ? "quote" : "none";
+		return submitIntent({ editing: Boolean(editing.value), viewingOrder: viewingOrder.value, hasItems: lines.value.length > 0, hasPayment: hasPayment(payments.value) });
+	});
 	const money = computed<MoneyView | null>(() => {
 		if (viewingOrder.value && orders.active) return orderMoney(orders.active, paidNow.value);
+		if (viewingQuotation.value && quotations.active) return quoteMoney(quotations.active.totals, paidNow.value, null);
 		return quote.value ? quoteMoney(quote.value, paidNow.value, editingOrder.value) : null;
 	});
 	const hasSupplierLines = computed(() => lines.value.some((line) => line.drop_ship));
@@ -62,12 +74,13 @@ export const useSaleStore = defineStore("sale", () => {
 	/** a cash customer's new order must be paid in full (this payment + their free credit) */
 	const cashShort = computed(() => {
 		const customer = useCustomerStore().selected;
-		const newItems = intent.value === "items" || intent.value === "both";
-		if (!customer || !quote.value) return 0;
+		const newItems = intent.value === "items" || intent.value === "both" || intent.value === "from_quote";
+		const totals = intent.value === "from_quote" ? quotations.active?.totals ?? null : quote.value;
+		if (!customer || !totals) return 0;
 		return cashShortfall({
 			cashOnly: Boolean(customer.cash_only),
 			newItems,
-			total: quote.value.rounded_total || quote.value.grand_total,
+			total: totals.rounded_total || totals.grand_total,
 			paidNow: paidNow.value,
 			usableCredit: customer.usable_credit ?? 0,
 		});
@@ -113,14 +126,25 @@ export const useSaleStore = defineStore("sale", () => {
 	}
 
 	/** Adding products while an order is open (not being edited) starts a new sale. */
-	function leaveOrder(): void {
+	/** `keepQuotation`: the open quotation stays (its lead just became the customer). */
+	function leaveOrder(keepQuotation = false): void {
 		if (viewingOrder.value) {
 			orders.close();
 			resetPayments();
 		}
+		if (viewingQuotation.value && !keepQuotation) {
+			quotations.close();
+			resetPayments();
+		}
+	}
+
+	function setKind(next: "sale" | "quotation"): void {
+		kind.value = next;
+		requestQuote();
 	}
 
 	function addStock(item: CatalogItem, dims: DimensionValues, requested: number): void {
+		// a sale and an open quotation both hold stock: never more than is available
 		const left = remaining(item, item.item_code, dims);
 		const qty = Math.min(Math.floor(requested), left);
 		if (requested > left) useUiStore().notify(text.value.maxAvailable(formatQuantity(Math.max(left, 0))), "error");
@@ -191,7 +215,7 @@ export const useSaleStore = defineStore("sale", () => {
 	}
 
 	async function refreshQuote(): Promise<void> {
-		if (!lines.value.length || viewingOrder.value) {
+		if (!lines.value.length || viewingOrder.value || viewingQuotation.value) {
 			quoteRequest.cancel();
 			quote.value = null;
 			quoting.value = false;
@@ -250,6 +274,7 @@ export const useSaleStore = defineStore("sale", () => {
 		quote.value = null;
 		quoting.value = false;
 		editing.value = null;
+		validTill.value = "";
 		clientRef.value = uid();
 		resetPayments();
 	}
@@ -305,6 +330,14 @@ export const useSaleStore = defineStore("sale", () => {
 	/** Main button. Supplier-delivered lines first need the supplier (dialog). */
 	async function submit(): Promise<void> {
 		if (intent.value === "none") return;
+		if (intent.value === "quote") {
+			if (!blockedByRules()) await createQuotation();
+			return;
+		}
+		if (intent.value === "from_quote") {
+			await orderFromQuotation();
+			return;
+		}
 		if ((intent.value === "items" || intent.value === "both") && hasSupplierLines.value) {
 			useUiStore().openDialog({ kind: "supplier", deliver: false });
 			return;
@@ -324,6 +357,64 @@ export const useSaleStore = defineStore("sale", () => {
 			return;
 		}
 		await createSale(false, null);
+	}
+
+	/** A submitted quotation from the cart, for the selected lead or customer. */
+	async function createQuotation(): Promise<boolean> {
+		const party = quotations.party();
+		if (!party || busy.value) return false;
+		const ui = useUiStore();
+		busy.value = "submit";
+		try {
+			const created = await quotationApi.create({
+				client_ref: clientRef.value,
+				party_type: party.type,
+				party: party.name,
+				lines: toSaleLines(lines.value),
+				discount: discountInput(),
+				valid_till: validTill.value || null,
+			});
+			reset();
+			quotations.setActive(created);
+			ui.tab = "quotations";
+			void quotations.load();
+			ui.notify(text.value.quotationSaved, "success", [created.name]);
+			return true;
+		} catch (error) {
+			ui.reportError(error);
+			return false;
+		} finally {
+			busy.value = null;
+		}
+	}
+
+	/** Sales Order from the open quotation. A lead's quotation needs its customer: the
+	 * customer form opens and sends `newCustomer`, created with the order in one go (an
+	 * error saves neither). */
+	async function orderFromQuotation(newCustomer?: Record<string, string | number>): Promise<boolean> {
+		const quotation = quotations.active;
+		if (!quotation) return false;
+		if (!quotation.customer && !newCustomer) {
+			useUiStore().openDialog({ kind: "register", lead: quotation.party, orderQuotation: true });
+			return false;
+		}
+		if (blockedByRules()) return false;
+		const paid = paymentInputs();
+		if (!paid) return false;
+		const customerStore = useCustomerStore();
+		return run("submit", async () => {
+			const result = await quotationApi.makeSalesOrder({
+				client_ref: clientRef.value,
+				quotation: quotation.name,
+				payments: paid,
+				customer: quotation.customer ? null : newCustomer ?? null,
+			});
+			if (customerStore.lead || customerStore.selected?.name !== result.customer.name) {
+				await customerStore.select(result.customer.name, result.customer);
+			}
+			quotations.close();
+			return result;
+		});
 	}
 
 	/** Stops early with the reason the server would give (it checks both again). */
@@ -409,6 +500,13 @@ export const useSaleStore = defineStore("sale", () => {
 		intent,
 		money,
 		hasSupplierLines,
+		kind,
+		validTill,
+		viewingQuotation,
+		quotingMode: quoting_mode,
+		setKind,
+		createQuotation,
+		orderFromQuotation,
 		belowMinimum,
 		cashShort,
 		resetPayments,

@@ -215,7 +215,18 @@ def input_fieldnames(form: list[dict]) -> set[str]:
 
 
 def register(values: dict) -> dict:
-	doc = insert_quick_entry("Customer", values, form_fieldnames())
+	"""`lead_name` (optional): the lead this customer comes from (Customer "From Lead";
+	ERPNext marks the lead Converted and uses this customer for the lead's quotations)."""
+	allowed = form_fieldnames()
+	lead = cstr((values or {}).get("lead_name")).strip()
+	if lead:
+		if not frappe.db.exists("Lead", lead):
+			frappe.throw(_("Lead {0} not found.").format(lead), frappe.DoesNotExistError)
+		existing = frappe.db.get_value("Customer", {"lead_name": lead}, "name")
+		if existing:
+			frappe.throw(_("Lead {0} is already customer {1}.").format(lead, existing))
+		allowed = allowed | {"lead_name"}
+	doc = insert_quick_entry("Customer", values, allowed)
 	return summary(doc.name)
 
 
