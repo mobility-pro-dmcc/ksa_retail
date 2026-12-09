@@ -65,6 +65,8 @@ def return_items(
 			credit_notes += _credit_notes_from_invoices(order_name, left)
 		created += [("Sales Invoice", name) for name in credit_notes]
 
+	# each credit note pays its own original invoice first (never another invoice)
+	payments.settle_credit_notes_with_their_invoices(order.customer, credit_notes)
 	if refunds:
 		created += payments.refund(order.customer, credit_notes, refunds, client_ref)
 

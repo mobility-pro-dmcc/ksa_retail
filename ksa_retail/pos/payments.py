@@ -212,10 +212,19 @@ def _submit_payment_entry(entry) -> tuple:
 
 
 # --------------------------------------------------------------------------- credit
-def apply_credit(customer: str) -> list[dict]:
+def apply_credit(
+	customer: str,
+	include_credit_notes: bool = True,
+	only_credit_notes: set | None = None,
+	only_invoices: set | None = None,
+) -> list[dict]:
 	"""Link the customer's unused money (unallocated payments, credit notes) to their oldest
 	unpaid invoices with ERPNext's Payment Reconciliation. Money paid against an order is
-	left for that order's own invoices."""
+	left for that order's own invoices.
+
+	`include_credit_notes`: False = free payments only (a credit note settles its own
+	invoice, see returns; it is not spent on others unless the cashier asks).
+	`only_credit_notes` / `only_invoices`: limit the reconciliation to these documents."""
 	from erpnext.accounts.party import get_party_account
 
 	company = get_context().company
@@ -231,11 +240,16 @@ def apply_credit(customer: str) -> list[dict]:
 	reconciliation.get_unreconciled_entries()
 
 	payments = _free_money(reconciliation.get("payments") or [])
+	if not include_credit_notes:
+		payments = [p for p in payments if p.reference_type != "Sales Invoice"]
+	if only_credit_notes is not None:
+		payments = [p for p in payments if p.reference_type == "Sales Invoice" and p.reference_name in only_credit_notes]
 	invoices = sorted(
 		(
 			frappe._dict(i.as_dict())
 			for i in reconciliation.get("invoices") or []
 			if flt(i.outstanding_amount) > MONEY_EPSILON
+			and (only_invoices is None or i.invoice_number in only_invoices)
 		),
 		key=lambda i: (getdate(i.invoice_date), i.invoice_number),
 	)
@@ -270,6 +284,26 @@ def apply_credit(customer: str) -> list[dict]:
 		}
 		for p, inv, amount in pairs
 	]
+
+
+def settle_credit_notes_with_their_invoices(customer: str, credit_notes: list[str]) -> list[dict]:
+	"""A return's credit note pays its own original invoice (return_against), up to what that
+	invoice still owes; the rest stays on the credit note (refund or later use). Best
+	effort: never undoes the return."""
+	links = []
+	for name in credit_notes:
+		invoice = frappe.db.get_value("Sales Invoice", name, "return_against")
+		if not invoice or flt(frappe.db.get_value("Sales Invoice", name, "outstanding_amount")) > -MONEY_EPSILON:
+			continue  # no original, or the credit already reduced it (update_outstanding_for_self off)
+		if flt(frappe.db.get_value("Sales Invoice", invoice, "outstanding_amount")) <= MONEY_EPSILON:
+			continue  # the original is paid: the credit is the customer's (refund)
+		frappe.db.savepoint("ksa_pos_return_credit")
+		try:
+			links += apply_credit(customer, only_credit_notes={name}, only_invoices={invoice})
+		except Exception:
+			frappe.db.rollback(save_point="ksa_pos_return_credit")
+			frappe.log_error(title="KSA POS: credit note against its invoice")
+	return links
 
 
 def _free_money(rows) -> list[frappe._dict]:
@@ -307,7 +341,7 @@ def apply_credit_safely(customer: str) -> list[dict]:
 		return []
 	frappe.db.savepoint("ksa_pos_credit")
 	try:
-		return apply_credit(customer)
+		return apply_credit(customer, include_credit_notes=False)
 	except Exception:
 		frappe.db.rollback(save_point="ksa_pos_credit")
 		frappe.log_error(title="KSA POS: apply customer credit")

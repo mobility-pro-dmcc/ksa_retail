@@ -4,18 +4,21 @@ import { formatAmount } from "../../domain/money";
 import { useI18n } from "../../i18n";
 import { useCustomerStore } from "../../stores/customer";
 import { useSaleStore } from "../../stores/sale";
+import { useSessionStore } from "../../stores/session";
 import AppIcon from "../common/AppIcon.vue";
 
 const sale = useSaleStore();
 const customer = useCustomerStore();
+const session = useSessionStore();
 const { t, m } = useI18n();
 
+const automatic = computed(() => session.boot.pos_settings.automatic);
 const copy = computed(() => {
 	switch (sale.intent) {
 		case "items":
-			return { label: t("submitItems") };
+			return { label: automatic.value ? t("submitAutoItems") : t("submitItems") };
 		case "both":
-			return { label: t("submitBoth") };
+			return { label: automatic.value ? t("submitAutoBoth") : t("submitBoth") };
 		case "pay":
 			return { label: t("submitPay") };
 		case "save":
@@ -23,7 +26,7 @@ const copy = computed(() => {
 		case "quote":
 			return { label: t("submitQuote") };
 		case "from_quote":
-			return { label: sale.paidNow > 0 ? t("submitFromQuoteBoth") : t("submitFromQuote") };
+			return { label: automatic.value ? (sale.paidNow > 0 ? t("submitAutoBoth") : t("submitAutoItems")) : sale.paidNow > 0 ? t("submitFromQuoteBoth") : t("submitFromQuote") };
 		default:
 			return { label: t("submitNone") };
 	}

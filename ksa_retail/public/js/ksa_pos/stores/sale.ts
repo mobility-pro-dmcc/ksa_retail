@@ -8,6 +8,7 @@ import { defineStore } from "pinia";
 import { computed, ref } from "vue";
 import { catalogApi, quotationApi, salesApi } from "../api/endpoints";
 import { createLatest, debounce } from "../composables/latest";
+import { downloadPdfs } from "../composables/printing";
 import { addStockQuantity, clampQuantity, toSaleLines, type CartLine } from "../domain/cart";
 import { amountDue, cashShortfall, isBelowMinimum, orderMoney, quoteMoney, submitIntent, type MoneyView, type SubmitIntent } from "../domain/checkout";
 import { formatAmount, formatQuantity } from "../domain/money";
@@ -55,7 +56,14 @@ export const useSaleStore = defineStore("sale", () => {
 	const viewingOrder = computed(() => Boolean(orders.active) && !editing.value);
 	const viewingQuotation = computed(() => Boolean(quotations.active) && !orders.active && !editing.value);
 	/** the cart makes a quotation */
-	const quoting_mode = computed(() => !viewingQuotation.value && !viewingOrder.value && !editing.value && (Boolean(useCustomerStore().lead) || kind.value === "quotation"));
+	const quoting_mode = computed(
+		() =>
+			session.boot.pos_settings.quotations &&
+			!viewingQuotation.value &&
+			!viewingOrder.value &&
+			!editing.value &&
+			(Boolean(useCustomerStore().lead) || kind.value === "quotation"),
+	);
 	const editingOrder = computed<OrderDetail | null>(() => (editing.value ? orders.active : null));
 	const paidNow = computed(() => (editing.value || quoting_mode.value ? 0 : paymentTotal(payments.value)));
 	const intent = computed<SubmitIntent>(() => {
@@ -319,6 +327,19 @@ export const useSaleStore = defineStore("sale", () => {
 		const linked = result.credit_links.reduce((total, link) => total + link.amount, 0);
 		if (linked > 0.005) details.push(text.value.creditLinked(formatAmount(linked)));
 		ui.notify(text.value.done, "success", details);
+
+		// KSA POS Settings: the new invoices' PDFs (ZATCA when available) download at once
+		const newInvoices = result.documents.filter((doc) => doc.doctype === "Sales Invoice" && doc.action === "created");
+		if (newInvoices.length && session.boot.pos_settings.download_invoice_pdf) {
+			const known = result.order?.documents["Sales Invoice"] ?? [];
+			downloadPdfs(newInvoices.map((doc) => ({ doctype: "Sales Invoice", name: doc.name, zatca_id: known.find((i) => i.name === doc.name)?.zatca_id ?? null })));
+		}
+		// KSA POS Settings: once an invoice is made, the next sale starts without a customer
+		const invoiced = newInvoices.length > 0;
+		if (invoiced && session.boot.pos_settings.clear_customer_after_invoice) {
+			useCustomerStore().clear();
+			ui.tab = "products";
+		}
 	}
 
 	function customerName(): string | null {

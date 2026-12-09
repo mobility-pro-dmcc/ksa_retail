@@ -3,12 +3,14 @@ import { computed, ref } from "vue";
 import { useDismiss } from "../../composables/dismiss";
 import { initials } from "../../domain/text";
 import { useI18n } from "../../i18n";
-import { useCustomerStore } from "../../stores/customer";
+import { MIN_SEARCH_CHARS, useCustomerStore } from "../../stores/customer";
+import { useSessionStore } from "../../stores/session";
 import AppIcon from "../common/AppIcon.vue";
 import SegmentedControl from "../common/SegmentedControl.vue";
 
 const customer = useCustomerStore();
-const { t } = useI18n();
+const session = useSessionStore();
+const { t, m } = useI18n();
 const root = ref<HTMLElement | null>(null);
 const input = ref<HTMLInputElement | null>(null);
 const open = ref(false);
@@ -33,6 +35,10 @@ const results = computed(() =>
 				area: hit.territory,
 			})),
 );
+const tooShort = computed(() => {
+	const length = customer.query.trim().length;
+	return length > 0 && length < MIN_SEARCH_CHARS;
+});
 const placeholder = computed(() => (customer.mode === "lead" ? t("searchLeads") : t("searchCustomers")));
 
 function setMode(value: string) {
@@ -78,6 +84,7 @@ defineExpose({ focus: () => input.value?.focus() });
 <template>
 	<div ref="root" class="customer-search">
 		<SegmentedControl
+			v-if="session.boot.pos_settings.quotations"
 			class="customer-search__mode"
 			:model-value="customer.mode"
 			:label="t('searchCustomers')"
@@ -107,7 +114,8 @@ defineExpose({ focus: () => input.value?.focus() });
 			<kbd class="search-field__key" aria-hidden="true">/</kbd>
 		</label>
 		<div v-if="open" id="customer-results" class="popover customer-search__results" role="listbox">
-			<p v-if="customer.searching && !results.length" class="customer-search__status">{{ t("searching") }}</p>
+			<p v-if="tooShort" class="customer-search__status">{{ m.typeMore(MIN_SEARCH_CHARS) }}</p>
+			<p v-else-if="customer.searching && !results.length" class="customer-search__status">{{ t("searching") }}</p>
 			<p v-else-if="!results.length" class="customer-search__status">{{ customer.mode === "lead" ? t("noLeadMatches") : t("noCustomerMatches") }}</p>
 			<button
 				v-for="(hit, index) in results"

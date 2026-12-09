@@ -97,8 +97,9 @@ export async function restoreSession(): Promise<void> {
 	const orders = useOrdersStore();
 	const catalog = useCatalogStore();
 	const session = useSessionStore();
-	ui.tab = saved.tab === "products" || saved.tab === "quotations" ? saved.tab : "orders";
-	sale.kind = saved.saleKind === "quotation" ? "quotation" : "sale";
+	const quotationsOn = session.boot.pos_settings.quotations; // KSA POS Settings may have turned them off
+	ui.tab = saved.tab === "products" || (saved.tab === "quotations" && quotationsOn) ? saved.tab : "orders";
+	sale.kind = saved.saleKind === "quotation" && quotationsOn ? "quotation" : "sale";
 	orders.filter = saved.filter === "incomplete" ? "incomplete" : "all";
 	catalog.query = typeof saved.itemQuery === "string" ? saved.itemQuery : "";
 	catalog.brand = typeof saved.brand === "string" ? saved.brand : null;
@@ -117,10 +118,10 @@ export async function restoreSession(): Promise<void> {
 			await orders.open(saved.activeOrder);
 			if (saved.editing && orders.active) sale.editing = orders.active.name;
 		}
-	} else if (saved.lead) {
+	} else if (saved.lead && quotationsOn) {
 		await useCustomerStore().selectLead(saved.lead);
 	}
-	if (saved.activeQuotation && !orders.active) await quotations.open(saved.activeQuotation);
+	if (saved.activeQuotation && quotationsOn && !orders.active) await quotations.open(saved.activeQuotation);
 	if (ui.tab === "quotations") void quotations.load();
 	if (ui.tab === "products") void catalog.search();
 	if (sale.lines.length && !sale.viewingOrder) sale.requestQuote();

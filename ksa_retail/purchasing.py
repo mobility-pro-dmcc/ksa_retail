@@ -119,6 +119,12 @@ def _build_purchase(doctype, supplier, company, rows, warehouse, values, currenc
 		doc.set_warehouse = warehouse
 	elif doctype != "Purchase Order":
 		doc.flags.ksa_keep_warehouse_empty = True  # see keep_warehouse_empty()
+	# the rates are the agreed ones (the supplier's document, or typed by the cashier): no
+	# price list or pricing rule may re-price the lines later (e.g. when the draft is
+	# opened and edited in Desk)
+	doc.ignore_pricing_rule = 1
+	if doc.meta.has_field("buying_price_list"):
+		doc.buying_price_list = None
 	if purchase_tax_template(company):
 		set_purchase_taxes(doc)
 	doc.calculate_taxes_and_totals()
@@ -257,8 +263,9 @@ def make_purchase_order_from_sales_order(
 		due = line.get("delivery_date") or source.get("delivery_date")
 		due = max(getdate(due), today) if due else today
 		row["fields"] = {"schedule_date": due}
-		row.pop("dims", None)  # Purchase Orders carry no inventory dimensions
+		# dimension values stay: set on the order rows when the site gives Purchase Orders the field
 
+	_require_dimension_values(rows, "Purchase Order Item")
 	order = build_purchase_order(supplier, company, rows, currency=source.get("currency"))
 	order.schedule_date = min(getdate(r["fields"]["schedule_date"]) for r in rows)
 	if tracks_reference:
@@ -303,12 +310,14 @@ def _receive_delivery_note(source, supplier: str | None, company: str | None, su
 		return _receipt_result(frappe.get_doc("Purchase Receipt", existing), source, created=False)
 
 	rows = _rows_from(source, supplier)
+	_require_dimension_values(rows, "Purchase Receipt Item")
+	_require_dimension_values(rows, "Purchase Order Item")
 	linked, leftover = _receive_against_orders(supplier, company, rows, _referenced_orders(source, supplier, company))
 	if leftover:
 		order = build_purchase_order(
 			supplier,
 			company,
-			[{k: v for k, v in r.items() if k != "dims"} for r in leftover],
+			[dict(r) for r in leftover],
 			currency=source.get("currency"),
 		)
 		if order.meta.has_field("order_confirmation_no"):
@@ -421,6 +430,26 @@ def _receive_against_orders(supplier: str, company: str, rows: list[dict], order
 				remainder.update({"qty": need, "rate": stock_rate, "uom": None, "conversion_factor": None})
 			rest.append(remainder)
 	return linked, rest
+
+
+def _require_dimension_values(rows: list[dict], item_doctype: str) -> None:
+	"""Every line must carry the inventory dimension values (e.g. Production Year) that are
+	mandatory on `item_doctype` on this site; else name the lines, before anything is made."""
+	meta = frappe.get_meta(item_doctype)
+	required = [
+		d for d in dimensions.get_dimensions() if (meta.get_field(d.source) and meta.get_field(d.source).reqd)
+	]
+	missing = [
+		f"{index}: {row['item_code']} ({_(d.label)})"
+		for index, row in enumerate(rows, 1)
+		for d in required
+		if not (row.get("dims") or {}).get(d.source)
+	]
+	if missing:
+		frappe.throw(
+			_("The supplier's document has lines without a required value: {0}").format("; ".join(missing)),
+			title=_("Missing Value"),
+		)
 
 
 def _receipt_result(receipt, source, created: bool) -> dict:

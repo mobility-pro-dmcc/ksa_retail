@@ -86,7 +86,7 @@ onBeforeUnmount(() => {
 			<BrandMark />
 			<div class="topbar__search">
 				<CustomerSearch ref="search" />
-				<button v-if="customer.mode === 'lead' && session.can('Lead', 'create')" type="button" class="button button--accent" @click="ui.openDialog({ kind: 'lead' })">
+				<button v-if="customer.mode === 'lead' && session.boot.pos_settings.quotations && session.can('Lead', 'create')" type="button" class="button button--accent" @click="ui.openDialog({ kind: 'lead' })">
 					<AppIcon name="userPlus" /><span>{{ t("newLead") }}</span>
 				</button>
 				<button v-else-if="customer.mode === 'customer' && session.can('Customer', 'create')" type="button" class="button button--accent" @click="ui.openDialog({ kind: 'register' })">
@@ -127,7 +127,7 @@ onBeforeUnmount(() => {
 						{{ t("orders") }}<span v-if="orders.cards" class="count">{{ orders.cards.length }}{{ orders.hasMore ? "+" : "" }}</span>
 					</button>
 					<button
-						v-if="session.can('Quotation', 'create')"
+						v-if="session.boot.pos_settings.quotations && session.can('Quotation', 'create')"
 						type="button"
 						class="tabs__tab"
 						:aria-selected="ui.tab === 'quotations'"

@@ -4,7 +4,7 @@ import frappe
 from frappe import _
 from frappe.utils import cstr, nowdate
 
-from ksa_retail.pos import dimensions, quotations, zatca
+from ksa_retail.pos import dimensions, quotations, settings, zatca
 from ksa_retail.pos.context import get_context, permitted_warehouses
 from ksa_retail.pos.fulfilment import bill_no_required
 
@@ -60,6 +60,9 @@ def get_boot() -> dict:
 		},
 		"today": nowdate(),
 		"quotation_valid_days": quotations.VALID_DAYS,
+		# KSA POS Settings
+		"pos_settings": dict(settings.get()),
+		"can_edit_pos_settings": bool(frappe.has_permission("KSA POS Settings", "write")),
 	}
 
 

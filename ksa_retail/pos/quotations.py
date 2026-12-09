@@ -74,6 +74,9 @@ def build_quotation(
 
 
 def create(party_type: str, party: str, lines: list[SaleLine], discount: Discount | None, valid_till=None) -> dict:
+	from ksa_retail.pos import settings
+
+	settings.require_quotations()
 	frappe.has_permission("Quotation", "submit", throw=True)
 	quotation = build_quotation(party_type, party, lines, discount, valid_till)
 	# an open quotation holds its stock (see stock.get_stock): never more than is available
@@ -179,12 +182,24 @@ def _status(quotation) -> str:
 
 
 # --------------------------------------------------------------------------- lost
+def lost_reasons() -> list[str]:
+	"""The Quotation Lost Reasons to choose from."""
+	return frappe.get_list("Quotation Lost Reason", pluck="name", order_by="name asc", limit_page_length=500)
+
+
 def mark_lost(name: str, reason: str | None = None) -> dict:
+	"""Lost, with a reason from the Quotation Lost Reason list; a new reason is added to it."""
 	quotation = frappe.get_doc("Quotation", name)
 	quotation.check_permission("write")
 	if quotation.docstatus != 1:
 		frappe.throw(_("Only a submitted quotation can be marked lost."))
-	quotation.declare_enquiry_lost([], [], cstr(reason).strip() or None)
+	reason = cstr(reason).strip()
+	if not reason:
+		frappe.throw(_("Choose a reason or enter a new one."), title=_("Missing Value"))
+	if not frappe.db.exists("Quotation Lost Reason", reason):
+		frappe.has_permission("Quotation Lost Reason", "create", throw=True)
+		frappe.get_doc({"doctype": "Quotation Lost Reason", "order_lost_reason": reason}).insert()
+	quotation.declare_enquiry_lost([{"lost_reason": reason}], [], reason)
 	return detail(name)
 
 

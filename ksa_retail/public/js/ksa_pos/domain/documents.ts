@@ -50,3 +50,17 @@ export function printTarget(
 	}
 	return { url: printUrl(entry.doctype, entry.name, format, lang), download: false };
 }
+
+/** A PDF file of the document: the ZATCA PDF (ksa_compliance) for a Sales Invoice with a
+ * ZATCA record, otherwise Frappe's PDF of the print format. */
+export function pdfUrl(
+	entry: { doctype: string; name: string; zatca_id?: string | null },
+	formats: Partial<Record<string, string>>,
+	lang: string,
+	zatcaMethod: string | null,
+): string {
+	const target = printTarget(entry, formats, lang, zatcaMethod);
+	if (target.download) return target.url;
+	const query = new URLSearchParams({ doctype: entry.doctype, name: entry.name, format: formats[entry.doctype] || "Standard", language: lang });
+	return `/api/method/frappe.utils.print_format.download_pdf?${query.toString()}`;
+}

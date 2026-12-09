@@ -46,7 +46,11 @@ const title = computed(() => {
 	return sale.quotingMode ? t("newQuotation") : t("newSale");
 });
 /** a customer's new cart: sale or quotation (a lead's cart is always a quotation) */
-const showKind = computed(() => Boolean(customer.selected) && !order.value && !quotation.value && !sale.editing && session.can("Quotation", "create"));
+const showKind = computed(
+	() => session.boot.pos_settings.quotations && Boolean(customer.selected) && !order.value && !quotation.value && !sale.editing && session.can("Quotation", "create"),
+);
+/** Automatic order flow: a new sale is delivered and invoiced by the main button */
+const showOperations = computed(() => !sale.quotingMode && !quotation.value && (Boolean(order.value) || !session.boot.pos_settings.automatic));
 const setKind = (value: string) => sale.setKind(value === "quotation" ? "quotation" : "sale");
 /** the default validity is shown as a date the cashier can change */
 const validTill = computed({
@@ -59,9 +63,21 @@ const lineDims = (dims: Record<string, string | null | undefined>) => dimensionL
 const losing = ref(false);
 const lostReason = ref("");
 const markingLost = ref(false);
+/** Quotation Lost Reasons to choose from; a reason typed in that is not listed is added */
+const lostReasons = ref<string[]>([]);
+
+async function openLost() {
+	losing.value = !losing.value;
+	if (!losing.value) return;
+	try {
+		lostReasons.value = await quotationApi.lostReasons();
+	} catch (error) {
+		ui.reportError(error);
+	}
+}
 
 async function markLost() {
-	if (!quotation.value || markingLost.value) return;
+	if (!quotation.value || markingLost.value || !lostReason.value.trim()) return;
 	markingLost.value = true;
 	try {
 		const updated = await quotationApi.markLost({ client_ref: uid(), quotation: quotation.value.name, reason: lostReason.value.trim() || null });
@@ -120,7 +136,7 @@ function closeOrder() {
 			<AppIcon name="edit" />
 			<button type="button" class="link-button" @click="sale.cancelEdit()">{{ t("discardChanges") }}</button>
 		</div>
-		<template v-else-if="!sale.quotingMode && !quotation">
+		<template v-else-if="showOperations">
 			<OperationBar />
 		</template>
 
@@ -133,7 +149,7 @@ function closeOrder() {
 						<button type="button" class="link-button" @click="printDocument({ doctype: 'Quotation', name: quotation.name })">
 							<AppIcon name="print" :size="15" />{{ t("print") }}
 						</button>
-						<button v-if="quotation.can_lose" type="button" class="link-button link-button--danger" @click="losing = !losing">
+						<button v-if="quotation.can_lose" type="button" class="link-button link-button--danger" @click="openLost">
 							<AppIcon name="close" :size="15" />{{ t("markLost") }}
 						</button>
 					</span>
@@ -149,9 +165,14 @@ function closeOrder() {
 				<form v-if="quotation && losing" class="lost-form" @submit.prevent="markLost">
 					<label class="field">
 						<span class="field__label">{{ t("lostReason") }}</span>
-						<input v-model="lostReason" class="input" data-autofocus />
+						<input v-model="lostReason" class="input" list="ksa-lost-reasons" autocomplete="off" required data-autofocus />
+						<datalist id="ksa-lost-reasons">
+							<option v-for="reason in lostReasons" :key="reason" :value="reason" />
+						</datalist>
 					</label>
-					<button type="submit" class="button button--danger" :class="{ 'is-busy': markingLost }" :disabled="markingLost">{{ t("confirmLost") }}</button>
+					<button type="submit" class="button button--danger" :class="{ 'is-busy': markingLost }" :disabled="markingLost || !lostReason.trim()">
+						{{ t("confirmLost") }}
+					</button>
 				</form>
 				<div v-if="quotation" class="cart-lines">
 					<div v-for="(line, index) in quotation.lines" :key="index" class="cart-line">

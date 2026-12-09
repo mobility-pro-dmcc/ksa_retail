@@ -71,6 +71,9 @@ async function logout() {
 				/>
 			</div>
 			<a class="menu-item" :href="session.boot.desk_url" target="_blank" rel="noopener"><AppIcon name="desk" />{{ t("openDesk") }}</a>
+			<a v-if="session.boot.can_edit_pos_settings" class="menu-item" :href="`${session.boot.desk_url}/ksa-pos-settings`" target="_blank" rel="noopener">
+				<AppIcon name="edit" />{{ t("posSettings") }}
+			</a>
 			<button type="button" class="menu-item menu-item--danger" @click="logout"><AppIcon name="logout" directional />{{ t("logout") }}</button>
 		</div>
 	</div>

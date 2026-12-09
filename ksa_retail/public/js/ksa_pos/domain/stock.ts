@@ -11,6 +11,13 @@ export function bucketAvailable(item: CatalogItem | undefined, dims: DimensionVa
 	return bucket ? bucket.available : 0;
 }
 
+/** Physically in the warehouse (before what open orders and quotations hold). */
+export function bucketOnHand(item: CatalogItem | undefined, dims: DimensionValues, fields: readonly string[]): number {
+	if (!item) return 0;
+	const bucket = item.stock.find((row) => sameDimensions(row.dims, dims, fields));
+	return bucket ? bucket.on_hand : 0;
+}
+
 /** When editing an order its own undelivered quantity is reserved for it: count it back. */
 export function ownReservation(order: OrderDetail | null, itemCode: string, dims: DimensionValues, fields: readonly string[]): number {
 	if (!order) return 0;

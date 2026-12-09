@@ -37,6 +37,12 @@ def get_quotation(quotation: str):
 	return quotations.detail(quotation)
 
 
+@frappe.whitelist()
+@pos_endpoint
+def lost_reasons():
+	return quotations.lost_reasons()
+
+
 @frappe.whitelist(methods=["POST"])
 @pos_endpoint
 def mark_lost(client_ref: str, quotation: str, reason: str | None = None):

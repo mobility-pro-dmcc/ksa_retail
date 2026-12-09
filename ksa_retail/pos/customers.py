@@ -50,25 +50,15 @@ QUICK_ENTRY_EXTRAS = [
 
 
 def search(query: str = "", limit: int = SEARCH_LIMIT) -> list[dict]:
-	"""By name / code / mobile plus the Customer DocType's configured search fields."""
-	meta = frappe.get_meta("Customer")
-	query = cstr(query).strip()
-	or_filters = None
-	if query:
-		fields = {"name", "customer_name", "mobile_no"}
-		fields |= {f.strip() for f in cstr(meta.search_fields).split(",") if f.strip()}
-		or_filters = [
-			[f, "like", f"%{query.replace(' ', '') if f == 'mobile_no' else query}%"]
-			for f in sorted(fields)
-			if f == "name" or meta.has_field(f)
-		]
-	return frappe.get_list(
+	"""By code, name (or a word of it) and mobile (start or end digits); indexed lookups
+	only, so it stays fast with millions of customers (see party_search)."""
+	from ksa_retail.pos import party_search
+
+	return party_search.search(
 		"Customer",
-		fields=["name", "customer_name", "mobile_no", "territory", "customer_group", "image"],
-		filters={"disabled": 0},
-		or_filters=or_filters,
-		order_by="modified desc",
-		limit_page_length=min(cint(limit) or SEARCH_LIMIT, MAX_SEARCH_LIMIT),
+		query,
+		["name", "customer_name", "mobile_no", "territory", "customer_group", "image"],
+		min(cint(limit) or SEARCH_LIMIT, MAX_SEARCH_LIMIT),
 	)
 
 

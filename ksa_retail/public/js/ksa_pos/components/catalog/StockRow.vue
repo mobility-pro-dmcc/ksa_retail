@@ -3,6 +3,7 @@ import { computed, ref, watch } from "vue";
 import { dimensionLabel } from "../../domain/dimensions";
 import { formatQuantity } from "../../domain/money";
 import { quantityInCart } from "../../domain/cart";
+import { bucketOnHand } from "../../domain/stock";
 import { useI18n } from "../../i18n";
 import { useSaleStore } from "../../stores/sale";
 import { useSessionStore } from "../../stores/session";
@@ -20,6 +21,8 @@ const label = computed(() => dimensionLabel(props.dims, session.dimensionFields)
 const left = computed(() => sale.remaining(props.item, props.item.item_code, props.dims));
 const inCart = computed(() => quantityInCart(sale.lines, props.item.item_code, props.dims, session.dimensionFields));
 const soldOut = computed(() => left.value <= 0);
+/** the real quantity in the warehouse (what is shown); `left` (what can still be sold) is the limit */
+const onHand = computed(() => bucketOnHand(props.item, props.dims, session.dimensionFields));
 const quantity = ref(1);
 watch(left, (value) => {
 	if (value > 0 && quantity.value > value) quantity.value = Math.floor(value);
@@ -34,10 +37,13 @@ function add(qty: number) {
 <template>
 	<div class="stock-row" :class="{ 'is-sold-out': soldOut }">
 		<bdi class="stock-row__dimension data" :class="{ 'is-empty': !label }">{{ label || "—" }}</bdi>
-		<span class="stock-row__level" :class="{ 'is-low': tracked && !soldOut && left <= LOW_STOCK }">
+		<span class="stock-row__level" :class="{ 'is-low': tracked && !soldOut && onHand <= LOW_STOCK }">
 			<template v-if="!tracked">{{ t("notStockTracked") }}</template>
-			<template v-else-if="soldOut">{{ t("outOfStock") }}</template>
-			<bdi v-else class="data" :title="`${formatQuantity(left)} ${t('pieces')}`">{{ formatQuantity(left) }}</bdi>
+			<template v-else-if="onHand <= 0">{{ t("outOfStock") }}</template>
+			<template v-else>
+				<bdi class="data" :title="`${formatQuantity(onHand)} ${t('pieces')}`">{{ formatQuantity(onHand) }}</bdi>
+				<small v-if="soldOut" class="stock-row__held">{{ t("reserved") }}</small>
+			</template>
 		</span>
 		<span class="stock-row__picker">
 			<button type="button" class="chip-button" :disabled="soldOut" :aria-label="`${t('add')} 1`" @click="add(1)">{{ t("addOne") }}</button>

@@ -1,0 +1,73 @@
+{
+ "actions": [],
+ "creation": "2026-12-09 10:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "order_flow",
+  "column_break_flow",
+  "enable_quotations",
+  "clear_customer_after_invoice",
+  "download_invoice_pdf"
+ ],
+ "fields": [
+  {
+   "default": "Manual",
+   "description": "Automatic: the main button creates the Sales Order, delivers it and invoices it in one step (with the payment, if entered). Manual: delivery and invoice are separate steps.",
+   "fieldname": "order_flow",
+   "fieldtype": "Select",
+   "label": "Order Flow",
+   "options": "Manual\nAutomatic",
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_break_flow",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "1",
+   "description": "Quotations and leads in the POS.",
+   "fieldname": "enable_quotations",
+   "fieldtype": "Check",
+   "label": "Enable Quotations"
+  },
+  {
+   "default": "0",
+   "description": "Start a new sale with no customer selected once a Sales Invoice is created.",
+   "fieldname": "clear_customer_after_invoice",
+   "fieldtype": "Check",
+   "label": "Clear Customer After Invoice"
+  },
+  {
+   "default": "0",
+   "description": "Download the PDF of each Sales Invoice the POS creates (the ZATCA PDF when the invoice has a ZATCA record).",
+   "fieldname": "download_invoice_pdf",
+   "fieldtype": "Check",
+   "label": "Download Invoice PDF After Invoicing"
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "issingle": 1,
+ "links": [],
+ "modified": "2026-12-09 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Ksa Retail",
+ "name": "KSA POS Settings",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

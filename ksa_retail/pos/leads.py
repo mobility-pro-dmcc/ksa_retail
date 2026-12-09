@@ -14,25 +14,12 @@ SUMMARY_FIELDS = ["name", "lead_name", "company_name", "mobile_no", "email_id", 
 
 
 def search(query: str = "", limit: int = SEARCH_LIMIT) -> list[dict]:
-	"""By name, company, mobile, email and the Lead DocType's configured search fields."""
-	meta = frappe.get_meta("Lead")
-	query = cstr(query).strip()
-	or_filters = None
-	if query:
-		fields = {"name", "lead_name", "company_name", "mobile_no", "email_id"}
-		fields |= {f.strip() for f in cstr(meta.search_fields).split(",") if f.strip()}
-		or_filters = [
-			[f, "like", f"%{query.replace(' ', '') if f == 'mobile_no' else query}%"]
-			for f in sorted(fields)
-			if f == "name" or meta.has_field(f)
-		]
-	return frappe.get_list(
-		"Lead",
-		fields=SUMMARY_FIELDS,
-		filters={"status": ["!=", "Do Not Contact"]},
-		or_filters=or_filters,
-		order_by="modified desc",
-		limit_page_length=min(cint(limit) or SEARCH_LIMIT, MAX_SEARCH_LIMIT),
+	"""By code, person / company name (or a word of it), mobile (start or end digits) and
+	email; indexed lookups only (see party_search)."""
+	from ksa_retail.pos import party_search
+
+	return party_search.search(
+		"Lead", query, SUMMARY_FIELDS, min(cint(limit) or SEARCH_LIMIT, MAX_SEARCH_LIMIT)
 	)
 
 

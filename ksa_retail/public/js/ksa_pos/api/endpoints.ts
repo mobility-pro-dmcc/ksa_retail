@@ -137,6 +137,7 @@ export const quotationApi = {
 	list: (partyType: PartyType, party: string, options?: CallOptions) =>
 		call<QuotationCard[]>(`${ROOT}.quotations.list_quotations`, { party_type: partyType, party }, options),
 	get: (quotation: string, options?: CallOptions) => call<QuotationDetail>(`${ROOT}.quotations.get_quotation`, { quotation }, options),
+	lostReasons: () => call<string[]>(`${ROOT}.quotations.lost_reasons`),
 	markLost: (args: { client_ref: string; quotation: string; reason: string | null }) =>
 		call<QuotationDetail>(`${ROOT}.quotations.mark_lost`, args),
 	/** `customer`: a lead's new customer, created together with the order (an error saves neither) */

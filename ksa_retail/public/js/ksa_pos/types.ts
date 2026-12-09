@@ -61,6 +61,9 @@ export interface Boot {
 	today: string;
 	/** default validity of a new quotation */
 	quotation_valid_days: number;
+	/** KSA POS Settings */
+	pos_settings: { automatic: boolean; quotations: boolean; clear_customer_after_invoice: boolean; download_invoice_pdf: boolean };
+	can_edit_pos_settings: boolean;
 	csrf_token: string;
 }
 

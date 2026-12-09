@@ -246,3 +246,10 @@
 	border-style: dashed;
 	color: var(--ink-muted);
 }
+
+.stock-row__held {
+	margin-inline-start: var(--space-1);
+	color: var(--ink-faint);
+	font-size: var(--text-2xs);
+	font-weight: 500;
+}

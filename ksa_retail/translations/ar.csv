@@ -10,3 +10,6 @@ Postal Code must be 5 digits.,يجب أن يتكون الرمز البريدي �
 Invalid Address,عنوان غير صحيح,
 Enter the customer's address.,أدخل عنوان العميل.,
 Address,العنوان,
+The supplier's document has lines without a required value: {0},مستند المورد يحتوي على بنود بدون قيمة إلزامية: {0},
+Choose a reason or enter a new one.,اختر سبباً أو أدخل سبباً جديداً.,
+Quotations are turned off in KSA POS Settings.,عروض الأسعار معطلة في إعدادات نقطة البيع.,

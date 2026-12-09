@@ -14,6 +14,8 @@ import { useSessionStore } from "./session";
 import { useUiStore } from "./ui";
 
 const SEARCH_DELAY_MS = 220;
+/** the server searches from this many characters (indexed lookups, see party_search.py) */
+export const MIN_SEARCH_CHARS = 3;
 
 export const useCustomerStore = defineStore("customer", () => {
 	const query = ref("");
@@ -30,6 +32,14 @@ export const useCustomerStore = defineStore("customer", () => {
 	const selectRequest = createLatest();
 
 	async function search(text: string): Promise<void> {
+		const length = text.trim().length;
+		if (length > 0 && length < MIN_SEARCH_CHARS) {
+			searchRequest.cancel();
+			searching.value = false;
+			if (mode.value === "lead") leadResults.value = [];
+			else results.value = [];
+			return;
+		}
 		searching.value = true;
 		try {
 			if (mode.value === "lead") {
@@ -117,6 +127,20 @@ export const useCustomerStore = defineStore("customer", () => {
 		useUiStore().notify(messages[useSessionStore().lang].leadCreated(summary.lead_name || summary.name));
 	}
 
+	/** No customer or lead: a new sale for the next customer. */
+	function clear(): void {
+		const sale = useSaleStore();
+		selectRequest.cancel();
+		selected.value = null;
+		lead.value = null;
+		results.value = null;
+		leadResults.value = null;
+		query.value = "";
+		sale.reset();
+		useOrdersStore().reset();
+		useQuotationsStore().reset();
+	}
+
 	async function refresh(): Promise<void> {
 		if (!selected.value) return;
 		const outcome = await selectRequest.run((signal) => customerApi.get(selected.value!.name, { signal }));
@@ -188,6 +212,7 @@ export const useCustomerStore = defineStore("customer", () => {
 		search,
 		select,
 		selectLead,
+		clear,
 		registerLead,
 		refresh,
 		setSummary,

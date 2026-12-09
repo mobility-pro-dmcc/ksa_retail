@@ -19,8 +19,10 @@ from ksa_retail.pos import (
 	pricing,
 	quotations,
 	returns,
+	settings,
 	stock,
 )
+from ksa_retail.pos.order_summary import line_progress
 from ksa_retail.pos.context import require_warehouse
 from ksa_retail.pos.inputs import Discount, DropShip, PaymentLine, SaleLine
 from ksa_retail.pos.order_summary import order_detail
@@ -69,7 +71,9 @@ def create_sale(
 			drop_ship.rates if drop_ship else {},
 			supplier_delivers=receipt,
 		)
-	if deliver:
+	if settings.get().automatic:
+		created += complete_automatically(order.name)
+	elif deliver:
 		created += fulfilment.deliver_order(order.name)
 	if payments_in:
 		created += payments.receive(customer, order.name, payments_in, client_ref)
@@ -105,9 +109,39 @@ def order_from_quotation(
 	order.submit()
 	created = [("Sales Order", order.name)]
 	fulfilment.lock_order(order.name)
+	if settings.get().automatic:
+		created += complete_automatically(order.name)
 	if payments_in:
 		created += payments.receive(customer, order.name, payments_in, client_ref)
 	return result(customer, order.name, created)
+
+
+def complete_automatically(order_name: str) -> list[tuple]:
+	"""Automatic order flow (KSA POS Settings): deliver what can be delivered now and invoice
+	what was delivered. Supplier lines whose goods have not come in yet wait for a later
+	delivery (made automatically too: see deliver)."""
+	order = frappe.get_doc("Sales Order", order_name)
+	waiting = set()
+	if frappe.get_meta("Sales Order Item").has_field("ksa_supplier"):
+		waiting = set(
+			frappe.db.sql_list(
+				f"""select soi.name from `tabSales Order Item` soi
+				where soi.parent = %s and ifnull(soi.ksa_supplier, '') != ''
+					and not {stock.supplier_goods_in("soi")}""",
+				order_name,
+			)
+		)
+	drop_ship = {row.name for row in order.items if row.delivered_by_supplier}
+	progress = line_progress([order_name])
+	quantities = {
+		line: p.pending_delivery
+		for line, p in progress.items()
+		if p.pending_delivery > 1e-9 and line not in waiting and line not in drop_ship
+	}
+	created = fulfilment.deliver_order(order_name, quantities) if quantities else []
+	if any(p.pending_billing > 1e-9 for p in line_progress([order_name]).values()):
+		created += invoicing.invoice_order(order_name)
+	return created
 
 
 def deliver(
@@ -115,6 +149,8 @@ def deliver(
 ) -> dict:
 	order = _open_order(order_name)
 	created = fulfilment.deliver_order(order.name, quantities, bill_no)
+	if settings.get().automatic and any(p.pending_billing > 1e-9 for p in line_progress([order.name]).values()):
+		created += invoicing.invoice_order(order.name)
 	if payments_in:
 		created += payments.receive(order.customer, order.name, payments_in, client_ref)
 	return result(order.customer, order.name, created)
