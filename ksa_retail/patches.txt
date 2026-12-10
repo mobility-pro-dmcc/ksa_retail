@@ -11,6 +11,7 @@ ksa_retail.patches.v1_0.add_item_supplier_part_no_index
 ksa_retail.patches.v1_0.add_purchase_receipt_order_link
 ksa_retail.patches.v1_0.move_min_margin_to_brand
 ksa_retail.patches.v1_0.add_party_search_indexes
+ksa_retail.patches.v1_0.add_document_search_indexes
 ksa_retail.patches.customizations.brand_20261202_064257
 ksa_retail.patches.customizations.item_20261202_064814
 ksa_retail.patches.customizations.item_20261202_081311

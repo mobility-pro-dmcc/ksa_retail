@@ -5,6 +5,7 @@ import type {
 	CreditLink,
 	CustomerHit,
 	CustomerSummary,
+	DocumentHit,
 	DiscountInput,
 	FormField,
 	LeadSummary,
@@ -143,4 +144,8 @@ export const quotationApi = {
 	/** `customer`: a lead's new customer, created together with the order (an error saves neither) */
 	makeSalesOrder: (args: { client_ref: string; quotation: string; payments: PaymentInput[]; customer?: Record<string, string | number> | null }) =>
 		call<TransactionResult>(`${ROOT}.quotations.make_sales_order`, args),
+};
+
+export const documentApi = {
+	search: (query: string, options?: CallOptions) => call<DocumentHit[]>(`${ROOT}.documents.search_documents`, { query }, options),
 };

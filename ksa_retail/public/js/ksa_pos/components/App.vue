@@ -89,7 +89,7 @@ onBeforeUnmount(() => {
 				<button v-if="customer.mode === 'lead' && session.boot.pos_settings.quotations && session.can('Lead', 'create')" type="button" class="button button--accent" @click="ui.openDialog({ kind: 'lead' })">
 					<AppIcon name="userPlus" /><span>{{ t("newLead") }}</span>
 				</button>
-				<button v-else-if="customer.mode === 'customer' && session.can('Customer', 'create')" type="button" class="button button--accent" @click="ui.openDialog({ kind: 'register' })">
+				<button v-else-if="customer.mode !== 'lead' && session.can('Customer', 'create')" type="button" class="button button--accent" @click="ui.openDialog({ kind: 'register' })">
 					<AppIcon name="userPlus" /><span>{{ t("registerCustomer") }}</span>
 				</button>
 			</div>

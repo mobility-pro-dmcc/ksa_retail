@@ -279,6 +279,7 @@ def list_orders(
 	figures = money(orders, progress)
 	grouped = lines_by_order(progress)
 	previews = _line_previews(names)
+	numbers = _card_documents(names)
 
 	cards = []
 	for order in orders:
@@ -302,9 +303,35 @@ def list_orders(
 				"drop_ship": any(line.delivered_by_supplier for line in lines),
 				"item_count": len(lines),
 				"items": [_brief(line) for line in lines[:CARD_LINE_PREVIEW]],
+				"invoices": numbers["invoices"].get(order.name, []),
+				"deliveries": numbers["deliveries"].get(order.name, []),
 			}
 		)
 	return cards[:page_length] if only_incomplete else cards
+
+
+def _card_documents(order_names) -> dict[str, dict]:
+	"""Invoice and delivery note numbers per order (returns left out), oldest first."""
+	result = {"invoices": {}, "deliveries": {}}
+	if not order_names:
+		return result
+	for order, name in frappe.db.sql(
+		"""select distinct sii.sales_order, si.name from `tabSales Invoice Item` sii
+		join `tabSales Invoice` si on si.name = sii.parent
+		where sii.sales_order in %s and si.docstatus = 1 and si.is_return = 0
+		order by si.posting_date, si.creation""",
+		(tuple(order_names),),
+	):
+		result["invoices"].setdefault(order, []).append(name)
+	for order, name in frappe.db.sql(
+		"""select distinct dni.against_sales_order, dn.name from `tabDelivery Note Item` dni
+		join `tabDelivery Note` dn on dn.name = dni.parent
+		where dni.against_sales_order in %s and dn.docstatus = 1 and dn.is_return = 0
+		order by dn.posting_date, dn.creation""",
+		(tuple(order_names),),
+	):
+		result["deliveries"].setdefault(order, []).append(name)
+	return result
 
 
 def _line_previews(order_names) -> dict[str, list]:

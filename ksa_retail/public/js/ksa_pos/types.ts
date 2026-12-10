@@ -152,6 +152,9 @@ export interface OrderCard {
 	drop_ship: boolean;
 	item_count: number;
 	items: { item_code: string; item_name: string; qty: number; dims: string[] }[];
+	/** invoice / delivery note numbers (returns left out) */
+	invoices: string[];
+	deliveries: string[];
 }
 
 export interface OrderLine {
@@ -346,4 +349,19 @@ export interface QuotationDetail {
 	sales_orders: string[];
 	can_order: boolean;
 	can_lose: boolean;
+}
+
+/** A Sales Order / Sales Invoice / Delivery Note / Quotation found by its number */
+export interface DocumentHit {
+	doctype: "Sales Order" | "Sales Invoice" | "Delivery Note" | "Quotation";
+	name: string;
+	date: string;
+	status: string | null;
+	is_return: 0 | 1;
+	party_type: PartyType;
+	party: string;
+	party_name: string;
+	/** the order to open (an invoice / delivery note: its Sales Order) */
+	sales_order: string | null;
+	quotation: string | null;
 }

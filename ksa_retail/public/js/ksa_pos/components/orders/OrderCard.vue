@@ -18,6 +18,14 @@ const { t, m } = useI18n();
 			<span v-if="order.drop_ship" class="badge badge--supplier">{{ t("supplierDelivery") }}</span>
 			<bdi class="order-card__date data">{{ order.date }}</bdi>
 		</span>
+		<span v-if="order.invoices.length || order.deliveries.length" class="order-card__refs">
+			<span v-if="order.invoices.length">
+				{{ t("invoiceRef") }} <bdi class="data">{{ order.invoices[0] }}</bdi><small v-if="order.invoices.length > 1"> +{{ order.invoices.length - 1 }}</small>
+			</span>
+			<span v-if="order.deliveries.length">
+				{{ t("deliveryRef") }} <bdi class="data">{{ order.deliveries[0] }}</bdi><small v-if="order.deliveries.length > 1"> +{{ order.deliveries.length - 1 }}</small>
+			</span>
+		</span>
 		<ul class="order-card__items">
 			<li v-for="(item, index) in order.items" :key="index">
 				<bdi class="order-card__qty data">{{ formatQuantity(item.qty) }}×</bdi>

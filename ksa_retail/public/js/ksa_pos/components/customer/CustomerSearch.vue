@@ -17,9 +17,24 @@ const open = ref(false);
 const highlighted = ref(0);
 useDismiss(root, () => open.value, () => (open.value = false));
 
-/** one list for the chosen mode: customers or leads, never mixed */
+const DOC_LABEL = {
+	"Sales Order": "docSalesOrder",
+	"Sales Invoice": "docSalesInvoice",
+	"Delivery Note": "docDeliveryNote",
+	Quotation: "docQuotation",
+} as const;
+
+/** one list for the chosen mode: customers, leads or documents, never mixed */
 const results = computed(() =>
-	customer.mode === "lead"
+	customer.mode === "document"
+		? (customer.documentResults ?? []).map((hit) => ({
+				name: `${hit.doctype}:${hit.name}`,
+				title: hit.name,
+				code: t(DOC_LABEL[hit.doctype]) + (hit.is_return ? ` · ${t("returnTag")}` : ""),
+				mobile: hit.party_name || hit.party,
+				area: hit.date,
+			}))
+		: customer.mode === "lead"
 		? (customer.leadResults ?? []).map((hit) => ({
 				name: hit.name,
 				title: hit.lead_name || hit.company_name || hit.name,
@@ -39,10 +54,20 @@ const tooShort = computed(() => {
 	const length = customer.query.trim().length;
 	return length > 0 && length < MIN_SEARCH_CHARS;
 });
-const placeholder = computed(() => (customer.mode === "lead" ? t("searchLeads") : t("searchCustomers")));
+const placeholder = computed(() =>
+	customer.mode === "lead" ? t("searchLeads") : customer.mode === "document" ? t("searchDocuments") : t("searchCustomers"),
+);
+const modes = computed(() => [
+	{ value: "customer", label: t("customersMode") },
+	...(session.boot.pos_settings.quotations ? [{ value: "lead", label: t("leadsMode") }] : []),
+	{ value: "document", label: t("documentsMode") },
+]);
+const emptyText = computed(() =>
+	customer.mode === "lead" ? t("noLeadMatches") : customer.mode === "document" ? t("noDocumentMatches") : t("noCustomerMatches"),
+);
 
 function setMode(value: string) {
-	customer.setMode(value === "lead" ? "lead" : "customer");
+	customer.setMode(value === "lead" || value === "document" ? value : "customer");
 	open.value = true;
 	highlighted.value = 0;
 	input.value?.focus();
@@ -56,13 +81,18 @@ function onInput(event: Event) {
 
 function onFocus() {
 	open.value = true;
-	if ((customer.mode === "lead" ? customer.leadResults : customer.results) === null) void customer.search(customer.query);
+	const current =
+		customer.mode === "lead" ? customer.leadResults : customer.mode === "document" ? customer.documentResults : customer.results;
+	if (current === null) void customer.search(customer.query);
 }
 
 function choose(name: string) {
 	open.value = false;
 	input.value?.blur();
-	if (customer.mode === "lead") void customer.selectLead(name);
+	if (customer.mode === "document") {
+		const hit = customer.documentResults?.find((row) => `${row.doctype}:${row.name}` === name);
+		if (hit) void customer.selectDocument(hit);
+	} else if (customer.mode === "lead") void customer.selectLead(name);
 	else void customer.select(name);
 }
 
@@ -84,14 +114,10 @@ defineExpose({ focus: () => input.value?.focus() });
 <template>
 	<div ref="root" class="customer-search">
 		<SegmentedControl
-			v-if="session.boot.pos_settings.quotations"
 			class="customer-search__mode"
 			:model-value="customer.mode"
 			:label="t('searchCustomers')"
-			:options="[
-				{ value: 'customer', label: t('customersMode') },
-				{ value: 'lead', label: t('leadsMode') },
-			]"
+			:options="modes"
 			@update:model-value="setMode"
 		/>
 		<label class="search-field search-field--command">
@@ -116,7 +142,7 @@ defineExpose({ focus: () => input.value?.focus() });
 		<div v-if="open" id="customer-results" class="popover customer-search__results" role="listbox">
 			<p v-if="tooShort" class="customer-search__status">{{ m.typeMore(MIN_SEARCH_CHARS) }}</p>
 			<p v-else-if="customer.searching && !results.length" class="customer-search__status">{{ t("searching") }}</p>
-			<p v-else-if="!results.length" class="customer-search__status">{{ customer.mode === "lead" ? t("noLeadMatches") : t("noCustomerMatches") }}</p>
+			<p v-else-if="!results.length" class="customer-search__status">{{ emptyText }}</p>
 			<button
 				v-for="(hit, index) in results"
 				:key="hit.name"

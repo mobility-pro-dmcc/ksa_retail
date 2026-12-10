@@ -1,12 +1,12 @@
 /** The customer (or lead) being served and the search, which looks for one or the other. */
 import { defineStore } from "pinia";
 import { ref } from "vue";
-import { customerApi, filesApi, leadApi } from "../api/endpoints";
+import { customerApi, documentApi, filesApi, leadApi } from "../api/endpoints";
 import { ApiError } from "../api/http";
 import { createLatest, debounce } from "../composables/latest";
 import { formatAmount } from "../domain/money";
 import { messages } from "../i18n/messages";
-import type { CustomerHit, CustomerSummary, LeadSummary } from "../types";
+import type { CustomerHit, CustomerSummary, DocumentHit, LeadSummary } from "../types";
 import { useOrdersStore } from "./orders";
 import { useQuotationsStore } from "./quotations";
 import { useSaleStore } from "./sale";
@@ -20,7 +20,9 @@ export const MIN_SEARCH_CHARS = 3;
 export const useCustomerStore = defineStore("customer", () => {
 	const query = ref("");
 	/** what the search box looks for: customers or leads (never both in one list) */
-	const mode = ref<"customer" | "lead">("customer");
+	const mode = ref<"customer" | "lead" | "document">("customer");
+	/** document search: orders, invoices, deliveries, quotations by number */
+	const documentResults = ref<DocumentHit[] | null>(null);
 	const results = ref<CustomerHit[] | null>(null);
 	const leadResults = ref<LeadSummary[] | null>(null);
 	/** a lead being served (quotations only); `selected` is then null */
@@ -37,6 +39,7 @@ export const useCustomerStore = defineStore("customer", () => {
 			searchRequest.cancel();
 			searching.value = false;
 			if (mode.value === "lead") leadResults.value = [];
+			else if (mode.value === "document") documentResults.value = [];
 			else results.value = [];
 			return;
 		}
@@ -45,6 +48,15 @@ export const useCustomerStore = defineStore("customer", () => {
 			if (mode.value === "lead") {
 				const outcome = await searchRequest.run((signal) => leadApi.search(text, { signal }));
 				if (!outcome.superseded) leadResults.value = outcome.value;
+				return;
+			}
+			if (mode.value === "document") {
+				if (!text.trim()) {
+					documentResults.value = [];
+					return;
+				}
+				const outcome = await searchRequest.run((signal) => documentApi.search(text, { signal }));
+				if (!outcome.superseded) documentResults.value = outcome.value;
 				return;
 			}
 			const outcome = await searchRequest.run((signal) => customerApi.search(text, { signal }));
@@ -62,11 +74,12 @@ export const useCustomerStore = defineStore("customer", () => {
 		searchSoon(text);
 	}
 
-	function setMode(next: "customer" | "lead"): void {
+	function setMode(next: "customer" | "lead" | "document"): void {
 		if (mode.value === next) return;
 		mode.value = next;
 		results.value = null;
 		leadResults.value = null;
+		documentResults.value = null;
 		void search(query.value);
 	}
 
@@ -127,6 +140,26 @@ export const useCustomerStore = defineStore("customer", () => {
 		useUiStore().notify(messages[useSessionStore().lang].leadCreated(summary.lead_name || summary.name));
 	}
 
+	/** A document from the search: its customer (or lead), then its order (or quotation). */
+	async function selectDocument(hit: DocumentHit): Promise<void> {
+		const ui = useUiStore();
+		documentResults.value = null;
+		if (hit.doctype === "Quotation") {
+			ui.tab = "quotations"; // set first: selecting loads the list of the open tab
+			if (hit.party_type === "Lead") await selectLead(hit.party);
+			else await select(hit.party);
+			await useQuotationsStore().open(hit.name);
+			return;
+		}
+		if (hit.sales_order) ui.tab = "orders";
+		await select(hit.party);
+		if (hit.sales_order) {
+			await useOrdersStore().open(hit.sales_order);
+		} else {
+			ui.notify(messages[useSessionStore().lang].documentWithoutOrder(hit.name), "error");
+		}
+	}
+
 	/** No customer or lead: a new sale for the next customer. */
 	function clear(): void {
 		const sale = useSaleStore();
@@ -135,6 +168,7 @@ export const useCustomerStore = defineStore("customer", () => {
 		lead.value = null;
 		results.value = null;
 		leadResults.value = null;
+		documentResults.value = null;
 		query.value = "";
 		sale.reset();
 		useOrdersStore().reset();
@@ -203,6 +237,7 @@ export const useCustomerStore = defineStore("customer", () => {
 		mode,
 		results,
 		leadResults,
+		documentResults,
 		lead,
 		searching,
 		selected,
@@ -212,6 +247,7 @@ export const useCustomerStore = defineStore("customer", () => {
 		search,
 		select,
 		selectLead,
+		selectDocument,
 		clear,
 		registerLead,
 		refresh,
