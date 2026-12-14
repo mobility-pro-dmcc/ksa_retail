@@ -25,7 +25,8 @@ QUICK_ENTRY_EXTRAS = [
 	{"fieldname": "last_name", "label": "Last Name", "fieldtype": "Data", "depends_on": COMPANY_ONLY},
 	{"fieldtype": "Column Break"},
 	{"fieldname": "email_id", "label": "Email Id", "fieldtype": "Data", "options": "Email"},
-	{"fieldname": "mobile_no", "label": "Mobile Number", "fieldtype": "Data", "options": "Phone"},
+	{"fieldname": "mobile_no", "label": "Mobile Number", "fieldtype": "Data", "options": "Phone",
+	 "mandatory_depends_on": INDIVIDUAL_ONLY},
 	# the ZATCA Phase 2 national address (ksa_retail.zatca_address builds the address lines)
 	# an individual: one address line (its city is the territory)
 	{"fieldtype": "Section Break", "label": "Primary Address Details"},
@@ -216,6 +217,8 @@ def register(values: dict) -> dict:
 		if existing:
 			frappe.throw(_("Lead {0} is already customer {1}.").format(lead, existing))
 		allowed = allowed | {"lead_name"}
+	if cstr((values or {}).get("customer_type")) == "Individual" and not cstr((values or {}).get("mobile_no")).strip():
+		frappe.throw(_("Enter the customer's mobile number."), title=_("Missing Value"))
 	doc = insert_quick_entry("Customer", values, allowed)
 	return summary(doc.name)
 

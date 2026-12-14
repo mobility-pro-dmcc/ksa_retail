@@ -6,6 +6,7 @@ import type {
 	CustomerHit,
 	CustomerSummary,
 	DocumentHit,
+	ZatcaStatus,
 	DiscountInput,
 	FormField,
 	LeadSummary,
@@ -148,4 +149,5 @@ export const quotationApi = {
 
 export const documentApi = {
 	search: (query: string, options?: CallOptions) => call<DocumentHit[]>(`${ROOT}.documents.search_documents`, { query }, options),
+	zatcaStatuses: (invoices: string[]) => call<Record<string, ZatcaStatus>>(`${ROOT}.documents.zatca_statuses`, { invoices: JSON.stringify(invoices) }),
 };

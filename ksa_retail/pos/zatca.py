@@ -44,3 +44,51 @@ def additional_fields(invoice_names, invoice_doctype: str = "Sales Invoice") -> 
 	):
 		result.setdefault(row.sales_invoice, row.name)
 	return result
+
+
+# ksa_compliance's integration_status values (Sales Invoice Additional Fields)
+ACCEPTED = {"Accepted", "Accepted with warnings", "Clearance switched off"}
+REJECTED = {"Rejected"}
+MAX_STATUS_INVOICES = 20
+
+
+def statuses(invoice_names) -> dict[str, dict]:
+	"""{invoice: {"state": accepted | rejected | pending | none, "status", "zatca_id"}}.
+
+	none: ksa_compliance is not installed, nothing to wait for. pending: no record yet (it
+	is made on submit, possibly in the background) or not answered yet (e.g. Ready For Batch)."""
+	names = [n for n in dict.fromkeys(invoice_names or []) if n][:MAX_STATUS_INVOICES]
+	for name in names:
+		frappe.has_permission("Sales Invoice", "read", doc=name, throw=True)
+	if not available():
+		return {name: {"state": "none", "status": None, "zatca_id": None} for name in names}
+	has_status = frappe.get_meta(ADDITIONAL_FIELDS).has_field("integration_status")
+	result = {name: {"state": "pending", "status": None, "zatca_id": None} for name in names}
+	if not names:
+		return result
+	seen = set()
+	for row in frappe.get_all(
+		ADDITIONAL_FIELDS,
+		filters={
+			"sales_invoice": ["in", names],
+			"invoice_doctype": "Sales Invoice",
+			"is_latest": 1,
+			"docstatus": ["<", 2],
+		},
+		fields=["name", "sales_invoice", *(["integration_status"] if has_status else [])],
+		order_by="creation desc",
+	):
+		if row.sales_invoice in seen:
+			continue
+		seen.add(row.sales_invoice)
+		status = row.get("integration_status") if has_status else None
+		if not has_status:
+			state = "accepted"  # an older ksa_compliance: the record existing is all we can know
+		elif status in ACCEPTED:
+			state = "accepted"
+		elif status in REJECTED:
+			state = "rejected"
+		else:
+			state = "pending"
+		result[row.sales_invoice] = {"state": state, "status": status, "zatca_id": row.name}
+	return result

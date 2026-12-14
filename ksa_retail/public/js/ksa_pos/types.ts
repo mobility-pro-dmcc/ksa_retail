@@ -365,3 +365,10 @@ export interface DocumentHit {
 	sales_order: string | null;
 	quotation: string | null;
 }
+
+/** ksa_compliance: where a Sales Invoice is with ZATCA */
+export interface ZatcaStatus {
+	state: "accepted" | "rejected" | "pending" | "none";
+	status: string | null;
+	zatca_id: string | null;
+}

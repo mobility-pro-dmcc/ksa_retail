@@ -27,6 +27,9 @@ const en = {
 	noAddress: "No address",
 	applyCredit: "Apply credit to open invoices",
 	creditLinked: (amount: string) => `Linked ${amount} of customer credit to open invoices`,
+	zatcaWaiting: "Waiting for ZATCA to accept the invoice before printing",
+	zatcaRejected: (name: string) => `ZATCA rejected ${name}; it was not printed.`,
+	zatcaNotYet: "ZATCA has not accepted these invoices yet. Print them from the order once accepted.",
 
 	orders: "Orders",
 	products: "Products",
@@ -289,6 +292,9 @@ const ar: Messages = {
 	noAddress: "لا يوجد عنوان",
 	applyCredit: "تسوية الرصيد مع الفواتير المفتوحة",
 	creditLinked: (amount: string) => `تمت تسوية ${amount} من رصيد العميل مع الفواتير المفتوحة`,
+	zatcaWaiting: "بانتظار قبول الفاتورة من هيئة الزكاة قبل الطباعة",
+	zatcaRejected: (name: string) => `رفضت هيئة الزكاة الفاتورة ${name}، ولم تتم طباعتها.`,
+	zatcaNotYet: "لم تقبل هيئة الزكاة هذه الفواتير بعد. اطبعها من الأمر بعد قبولها.",
 
 	orders: "الطلبات",
 	products: "المنتجات",
