@@ -100,8 +100,7 @@ def order_from_quotation(
 	order = quotations.sales_order_from(quotation_name)
 	customer = order.customer
 	_require_customer(customer)
-	# the quotation's own hold becomes the order's
-	stock.validate_order_availability(order, require_warehouse(), release_quotation=quotation_name)
+	stock.validate_order_availability(order, require_warehouse())
 	margins.validate_order(order)
 	customers.require_full_payment(customer, order, sum(p.amount for p in payments_in))
 	order.ksa_pos_ref = client_ref

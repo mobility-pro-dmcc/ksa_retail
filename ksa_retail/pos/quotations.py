@@ -1,9 +1,9 @@
 """Quotations in the POS, for a Lead or a Customer.
 
 A quotation is priced exactly like a sale (price list, rates typed by the cashier, the
-transaction discount, VAT, the minimum rate) and takes no payment. While open (until
-ordered, lost or past Valid Till) it holds its quantities like a Sales Order, so it can
-only quote what is available. It is submitted when saved, valid for VALID_DAYS by default.
+transaction discount, VAT, the minimum rate) and takes no payment. It reserves no stock,
+but can only quote what is available now. It is submitted when saved, valid for
+VALID_DAYS by default.
 
 "Make Sales Order" uses ERPNext's own mapping (the quotation becomes Ordered). A lead's
 quotation needs the lead's customer first: the POS registers it from the lead (Customer
@@ -79,7 +79,7 @@ def create(party_type: str, party: str, lines: list[SaleLine], discount: Discoun
 	settings.require_quotations()
 	frappe.has_permission("Quotation", "submit", throw=True)
 	quotation = build_quotation(party_type, party, lines, discount, valid_till)
-	# an open quotation holds its stock (see stock.get_stock): never more than is available
+	# reserves nothing, but never quotes more than is available now
 	stock.validate_order_availability(quotation, require_warehouse())
 	margins.validate_order(quotation)
 	quotation.insert()

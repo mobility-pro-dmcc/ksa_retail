@@ -38,13 +38,10 @@ def items_in_stock(warehouse: str | None) -> list[str]:
 	]
 
 
-def get_stock(item_codes, warehouse: str, release_quotation: str | None = None) -> dict:
+def get_stock(item_codes, warehouse: str) -> dict:
 	"""{item_code: {dimension_key: {"on_hand", "reserved", "available"}}}
 
-	Reserved: what open Sales Orders still have to deliver, plus what open quotations still
-	quote (submitted, Open / Replied / Partially Ordered, not past Valid Till; minus what was
-	ordered from them). `release_quotation`: that quotation holds nothing (its own Sales
-	Order is being made)."""
+	Reserved: what open Sales Orders still have to deliver. Quotations reserve nothing."""
 	item_codes = tuple(set(item_codes))
 	if not item_codes or not warehouse:
 		return {}
@@ -75,25 +72,6 @@ def get_stock(item_codes, warehouse: str, release_quotation: str | None = None) 
 			{_awaiting_supplier_excluded()}
 		group by soi.item_code{order_group}""",
 		{"warehouse": warehouse, "items": item_codes},
-		as_list=True,
-	):
-		bucket_key = dimensions.key(row[1 : 1 + len(dims)])
-		bucket = result.setdefault(row[0], {}).setdefault(bucket_key, {"on_hand": 0.0, "reserved": 0.0})
-		bucket["reserved"] += flt(row[-1])
-
-	quote_meta = frappe.get_meta("Quotation Item")
-	quote_cols = "".join(f", qi.`{d.source}`" if quote_meta.has_field(d.source) else ", NULL" for d in dims)
-	quote_group = "".join(f", qi.`{d.source}`" for d in dims if quote_meta.has_field(d.source))
-	for row in frappe.db.sql(
-		f"""select qi.item_code{quote_cols},
-			sum((qi.qty - ifnull(qi.ordered_qty, 0)) * qi.conversion_factor) as qty
-		from `tabQuotation Item` qi join `tabQuotation` q on q.name = qi.parent
-		where q.docstatus = 1 and q.status in ('Open', 'Replied', 'Partially Ordered')
-			and (q.valid_till is null or q.valid_till >= curdate())
-			and qi.warehouse = %(warehouse)s and qi.item_code in %(items)s
-			and ifnull(qi.ordered_qty, 0) < qi.qty and q.name != %(release)s
-		group by qi.item_code{quote_group}""",
-		{"warehouse": warehouse, "items": item_codes, "release": release_quotation or ""},
 		as_list=True,
 	):
 		bucket_key = dimensions.key(row[1 : 1 + len(dims)])
@@ -169,10 +147,9 @@ def is_from_supplier(row) -> bool:
 	return bool(row.get("ksa_supplier"))
 
 
-def validate_order_availability(order, warehouse: str, release_quotation: str | None = None) -> None:
+def validate_order_availability(order, warehouse: str) -> None:
 	"""A new Sales Order (or quotation) must not ask for more than is available per
-	dimension. `release_quotation`: the quotation the order is made from (its own hold is
-	available to it)."""
+	dimension."""
 	requested: dict = {}
 	for row in order.items:
 		if row.get("delivered_by_supplier") or is_from_supplier(row) or not is_stock_item(row.item_code):
@@ -184,7 +161,7 @@ def validate_order_availability(order, warehouse: str, release_quotation: str | 
 
 	codes = {code for code, _key in requested}
 	lock_bins(codes, warehouse)
-	stock = get_stock(codes, warehouse, release_quotation)
+	stock = get_stock(codes, warehouse)
 	for (code, dimension_key), qty in requested.items():
 		available = bucket(stock, code, dimension_key)["available"]
 		if qty > available + EPSILON:
