@@ -8,7 +8,9 @@
   "column_break_flow",
   "enable_quotations",
   "clear_customer_after_invoice",
-  "download_invoice_pdf"
+  "download_invoice_pdf",
+  "section_break_pricing",
+  "below_minimum_role"
  ],
  "fields": [
   {
@@ -44,12 +46,24 @@
    "fieldname": "download_invoice_pdf",
    "fieldtype": "Check",
    "label": "Download Invoice PDF After Invoicing"
+  },
+  {
+   "fieldname": "section_break_pricing",
+   "fieldtype": "Section Break",
+   "label": "Pricing"
+  },
+  {
+   "fieldname": "below_minimum_role",
+   "fieldtype": "Link",
+   "options": "Role",
+   "label": "Role Allowed to Sell Below Minimum Rate",
+   "description": "Users with this role can sell below the minimum rate (valuation rate + the Brand's minimum margin). Empty: nobody can."
   }
  ],
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-09 12:00:00.000000",
+ "modified": "2026-12-17 08:05:05.405825",
  "modified_by": "Administrator",
  "module": "Ksa Retail",
  "name": "KSA POS Settings",

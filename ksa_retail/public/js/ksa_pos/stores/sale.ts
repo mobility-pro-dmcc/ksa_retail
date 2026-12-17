@@ -77,8 +77,8 @@ export const useSaleStore = defineStore("sale", () => {
 		return quote.value ? quoteMoney(quote.value, paidNow.value, editingOrder.value) : null;
 	});
 	const hasSupplierLines = computed(() => lines.value.some((line) => line.drop_ship));
-	/** lines the server will refuse: net rate below valuation + margin */
-	const belowMinimum = computed(() => (quote.value ? quote.value.lines.filter((line) => isBelowMinimum(line)).map((line) => line.item_code) : []));
+	/** lines the server will refuse: net rate below valuation + margin (none for the allowed role) */
+	const belowMinimum = computed(() => (quote.value && !session.boot.can_sell_below_minimum ? quote.value.lines.filter((line) => isBelowMinimum(line)).map((line) => line.item_code) : []));
 	/** a cash customer's new order must be paid in full (this payment + their free credit) */
 	const cashShort = computed(() => {
 		const customer = useCustomerStore().selected;

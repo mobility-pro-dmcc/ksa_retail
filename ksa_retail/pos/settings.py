@@ -4,7 +4,8 @@
   button creates the Sales Order, delivers and invoices it, with the payment if entered);
 * enable_quotations: quotations and leads in the POS;
 * clear_customer_after_invoice: a new sale with no customer once an invoice is created;
-* download_invoice_pdf: the PDF of each invoice the POS creates is downloaded.
+* download_invoice_pdf: the PDF of each invoice the POS creates is downloaded;
+* below_minimum_role: users with this role may sell below the minimum rate (pos/margins.py).
 """
 
 import frappe
@@ -16,6 +17,7 @@ DEFAULTS = {
 	"enable_quotations": 1,
 	"clear_customer_after_invoice": 0,
 	"download_invoice_pdf": 0,
+	"below_minimum_role": "",
 }
 
 
@@ -29,7 +31,7 @@ def get() -> frappe._dict:
 			frappe.db.sql(
 				"""select field, value from `tabSingles` where doctype = 'KSA POS Settings'
 				and field in ('order_flow', 'enable_quotations', 'clear_customer_after_invoice',
-					'download_invoice_pdf')"""
+					'download_invoice_pdf', 'below_minimum_role')"""
 			)
 		)
 		values.update({k: v for k, v in stored.items() if v not in (None, "")})
@@ -38,6 +40,7 @@ def get() -> frappe._dict:
 		"quotations": bool(cint(values["enable_quotations"])),
 		"clear_customer_after_invoice": bool(cint(values["clear_customer_after_invoice"])),
 		"download_invoice_pdf": bool(cint(values["download_invoice_pdf"])),
+		"below_minimum_role": values["below_minimum_role"] or None,
 	}
 	frappe.cache.set_value(CACHE_KEY, result)
 	return frappe._dict(result)

@@ -62,8 +62,10 @@ export interface Boot {
 	/** default validity of a new quotation */
 	quotation_valid_days: number;
 	/** KSA POS Settings */
-	pos_settings: { automatic: boolean; quotations: boolean; clear_customer_after_invoice: boolean; download_invoice_pdf: boolean };
+	pos_settings: { automatic: boolean; quotations: boolean; clear_customer_after_invoice: boolean; download_invoice_pdf: boolean; below_minimum_role: string | null };
 	can_edit_pos_settings: boolean;
+	/** KSA POS Settings role: the minimum rate warns but does not stop this user */
+	can_sell_below_minimum: boolean;
 	csrf_token: string;
 }
 

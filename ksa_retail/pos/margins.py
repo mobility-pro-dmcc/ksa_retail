@@ -6,7 +6,8 @@ item's Bin in the selling warehouse, else its stock-weighted valuation across wa
 else its last purchase rate. An item with no valuation yet has no minimum.
 
 The check uses each line's net rate, after the transaction discount and before VAT, so a
-discount cannot take a line below the minimum either.
+discount cannot take a line below the minimum either. Users with the role set in KSA POS
+Settings ("Role Allowed to Sell Below Minimum Rate") are not stopped.
 """
 
 import frappe
@@ -98,8 +99,17 @@ def line_minimums(order) -> list[float]:
 	]
 
 
+def can_sell_below_minimum() -> bool:
+	from ksa_retail.pos import settings
+
+	role = settings.get().below_minimum_role
+	return bool(role) and role in frappe.get_roles()
+
+
 def validate_order(order) -> None:
 	"""Stops the order when any line's net rate is below its minimum."""
+	if can_sell_below_minimum():
+		return
 	problems = []
 	for row, minimum in zip(order.items, line_minimums(order), strict=True):
 		net_rate = flt(row.net_rate) or flt(row.rate)
