@@ -1,7 +1,8 @@
 """Minimum selling rate: valuation rate plus a margin.
 
-Margin: an amount per stock unit, the "Minimum Margin over Valuation" of the item's Brand
-(none set: the valuation rate itself is the minimum). Valuation rate (per stock UOM): the
+Margin: from the item's Brand, "Minimum Margin" read per its "Minimum Margin Type": an
+amount per stock unit, or a percentage of the valuation rate (none set: the valuation rate
+itself is the minimum). Valuation rate (per stock UOM): the
 item's Bin in the selling warehouse, else its stock-weighted valuation across warehouses,
 else its last purchase rate. An item with no valuation yet has no minimum.
 
@@ -52,32 +53,39 @@ def valuation_rates(item_codes, warehouse: str | None) -> dict[str, float]:
 	return rates
 
 
-def item_margins(item_codes) -> dict[str, float]:
-	"""{item_code: margin amount} from each item's Brand (one query)."""
+def item_margins(item_codes) -> dict[str, tuple[str, float]]:
+	"""{item_code: (margin type "Amount" | "Percentage", value)} from each item's Brand
+	(one query)."""
 	codes = sorted(set(item_codes or []))
-	if not codes or not frappe.get_meta("Brand").has_field("ksa_min_margin"):
-		return dict.fromkeys(codes, 0.0)
+	brand_meta = frappe.get_meta("Brand")
+	if not codes or not brand_meta.has_field("ksa_min_margin"):
+		return dict.fromkeys(codes, ("Amount", 0.0))
+	type_col = "brand.ksa_min_margin_type" if brand_meta.has_field("ksa_min_margin_type") else "'Amount'"
 	rows = frappe.db.sql(
-		"""select item.name, brand.ksa_min_margin
+		f"""select item.name, {type_col}, brand.ksa_min_margin
 		from `tabItem` item left join `tabBrand` brand on brand.name = item.brand
 		where item.name in %s""",
 		(tuple(codes),),
 	)
-	margins = {code: flt(margin) for code, margin in rows}
-	return {code: margins.get(code, 0.0) for code in codes}
+	margins = {code: (margin_type or "Amount", flt(value)) for code, margin_type, value in rows}
+	return {code: margins.get(code, ("Amount", 0.0)) for code in codes}
 
 
 def minimum_rates(item_codes, warehouse: str | None) -> dict[str, dict]:
-	"""{item_code: {valuation_rate, margin, min_rate}} per stock UOM; min_rate 0 = no minimum."""
+	"""{item_code: {valuation_rate, margin (amount), margin_type, margin_value, min_rate}} per
+	stock UOM; min_rate 0 = no minimum."""
 	valuations = valuation_rates(item_codes, warehouse)
 	margins = item_margins(item_codes)
 	result = {}
 	for code in set(item_codes or []):
 		valuation = valuations.get(code, 0.0)
-		margin = margins.get(code, 0.0)
+		margin_type, value = margins.get(code, ("Amount", 0.0))
+		margin = valuation * value / 100 if margin_type == "Percentage" else value
 		result[code] = {
 			"valuation_rate": valuation,
-			"margin": margin,
+			"margin": flt(margin, 2),
+			"margin_type": margin_type,
+			"margin_value": value,
 			"min_rate": flt(valuation + margin, 2) if valuation > 0 else 0.0,
 		}
 	return result

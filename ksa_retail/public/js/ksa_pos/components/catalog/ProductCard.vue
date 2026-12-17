@@ -47,7 +47,7 @@ const dimensionTitle = computed(() => session.dimensionFields.map((field) => ses
 			</span>
 			<span v-if="item.min_rate > 0" class="price-block price-block--floor" :class="{ 'is-warning': belowMinimum }">
 				<MoneyAmount :value="item.min_rate" />
-				<small>{{ m.minRate(formatAmount(item.min_margin)) }}</small>
+				<small>{{ m.minRate(item.min_margin_percent != null ? `${item.min_margin_percent}%` : formatAmount(item.min_margin)) }}</small>
 			</span>
 		</div>
 		<div class="product-card__stock">

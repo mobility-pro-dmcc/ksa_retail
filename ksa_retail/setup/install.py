@@ -10,8 +10,8 @@ is saved. Idempotent.
    the standard mappers (same fieldname => copied by get_mapped_doc).
 2. A hidden `ksa_pos_ref` field on Sales Order and Payment Entry stores the
    client transaction id, used to block duplicate submissions.
-3. `ksa_min_margin` on Brand: the minimum margin (amount) over valuation rate the POS
-   allows when selling an item of that brand.
+3. `ksa_min_margin_type` / `ksa_min_margin` on Brand: the minimum margin over valuation
+   rate the POS allows when selling an item of that brand (an amount or a percentage).
 4. `ksa_supplier` on Sales Order Item and `ksa_sales_order` on Purchase Invoice and
    Purchase Receipt: order lines bought from a supplier and the documents buying them.
 """
@@ -71,16 +71,29 @@ def setup_custom_fields():
 MARGIN_FIELDS = {
 	"Brand": [
 		{
-			"fieldname": "ksa_min_margin",
-			"label": "Minimum Margin over Valuation",
-			"fieldtype": "Currency",
+			"fieldname": "ksa_min_margin_type",
+			"label": "Minimum Margin Type",
+			"fieldtype": "Select",
+			"options": "Amount\nPercentage",
+			"default": "Amount",
 			"insert_after": "custom_origin",
+			"allow_in_quick_entry": 1,
+			"description": "KSA Retail POS: Amount = a fixed amount over the valuation rate; "
+			"Percentage = a percentage of the valuation rate.",
+			"module": "Ksa Retail",
+		},
+		{
+			"fieldname": "ksa_min_margin",
+			"label": "Minimum Margin",
+			"fieldtype": "Float",
+			"insert_after": "ksa_min_margin_type",
 			"allow_in_quick_entry": 1,
 			"non_negative": 1,
 			"description": "KSA Retail POS: an item of this brand cannot be sold below its valuation "
-			"rate plus this amount (per stock unit).",
+			"rate plus this margin: an amount per stock unit, or a percentage of the valuation rate "
+			"(Minimum Margin Type).",
 			"module": "Ksa Retail",
-		}
+		},
 	],
 }
 # replaced by the Brand margin (amount instead of percent)

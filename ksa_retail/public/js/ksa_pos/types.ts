@@ -124,6 +124,8 @@ export interface CatalogItem {
 	min_rate: number;
 	/** the Brand's minimum margin: an amount per stock unit */
 	min_margin: number;
+	/** the Brand's margin is a percentage of the valuation rate (null: a fixed amount) */
+	min_margin_percent: number | null;
 	specs: { label: string; value: string }[];
 	stock: StockBucket[];
 }
