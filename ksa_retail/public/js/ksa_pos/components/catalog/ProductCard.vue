@@ -13,7 +13,7 @@ import StockRow from "./StockRow.vue";
 const props = defineProps<{ item: CatalogItem }>();
 const sale = useSaleStore();
 const session = useSessionStore();
-const { t, m } = useI18n();
+const { t } = useI18n();
 
 const tracked = computed(() => Boolean(props.item.is_stock_item));
 /** the first spec (tyre size on this site) is the product's headline */
@@ -45,9 +45,9 @@ const dimensionTitle = computed(() => session.dimensionFields.map((field) => ses
 				<MoneyAmount :value="item.rate" />
 				<small>{{ t("priceListRate") }}</small>
 			</span>
-			<span v-if="item.min_rate > 0" class="price-block price-block--floor" :class="{ 'is-warning': belowMinimum }">
-				<MoneyAmount :value="item.min_rate" />
-				<small>{{ m.minRate(item.min_margin_percent != null ? `${item.min_margin_percent}%` : formatAmount(item.min_margin)) }}</small>
+			<span v-if="item.min_rate > 0" class="price-block price-block--floor">
+				<span class="price-block__line" :class="{ 'is-warning': belowMinimum }">{{ t("minimumRate") }}: <bdi class="data">{{ formatAmount(item.min_rate) }}</bdi></span>
+				<span class="price-block__line">{{ t("cost") }}: <bdi class="data">{{ formatAmount(item.valuation_rate) }}</bdi></span>
 			</span>
 		</div>
 		<div class="product-card__stock">

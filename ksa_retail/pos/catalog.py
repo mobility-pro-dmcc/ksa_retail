@@ -102,6 +102,7 @@ def search_items(
 		# valuation rate + minimum margin, per stock UOM (0: no valuation yet)
 		item.min_rate = minimums[item.item_code]["min_rate"]
 		item.min_margin = minimums[item.item_code]["margin"]
+		item.valuation_rate = minimums[item.item_code]["valuation_rate"]
 		# the Brand's margin as a percentage of the valuation rate (None: a fixed amount)
 		item.min_margin_percent = (
 			minimums[item.item_code]["margin_value"]
